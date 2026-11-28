@@ -3,7 +3,7 @@
   uv run --extra mlx python -m hanparse_vl.mlx_run --model <MLX 모델 경로> [--adapter <어댑터 폴더>] --tag <이름>
   uv run python -m hanparse_vl.bench score --model mlx --tag <이름> [--set dev]
 
-- 정답 목록은 bench build-gt 가 만든 평가 세트(--set test → gt.json, dev → gt_dev.json), 지시문은 bench.PROMPT(학습 때와 같음).
+- 정답 목록은 bench build-gt 가 만든 평가 세트(--set test → gt.json, dev → gt_dev.json), 지시문은 --prompt 판(bench.PROMPTS, 학습 때와 같은 판을 쓴다).
 - 탐욕 디코딩(temperature 0), 최대 4096 토큰. 이미 만든 쪽은 건너뛴다(이어하기).
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse, json, time
 from pathlib import Path
 
-from .bench import PROMPT, gt_file, pred_dir
+from .bench import PROMPT_DEFAULT, PROMPTS, gt_file, pred_dir
 
 
 def main() -> None:
@@ -22,6 +22,7 @@ def main() -> None:
     ap.add_argument("--set", default="test", help="평가 세트: test 또는 dev")
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--limit", type=int, default=0, help="앞에서부터 이 쪽 수만(0 = 전부)")
+    ap.add_argument("--prompt", default=PROMPT_DEFAULT, choices=sorted(PROMPTS), help="지시문 판(학습 때와 같은 판)")
     a = ap.parse_args()
 
     from mlx_vlm import generate, load
@@ -30,7 +31,7 @@ def main() -> None:
     model, processor = load(a.model, adapter_path=a.adapter)
     gt = json.load(open(gt_file(a.set)))
     out = pred_dir("mlx", a.tag); out.mkdir(parents=True, exist_ok=True)
-    prompt = apply_chat_template(processor, model.config, PROMPT, num_images=1, enable_thinking=False)
+    prompt = apply_chat_template(processor, model.config, PROMPTS[a.prompt], num_images=1, enable_thinking=False)
     for pg in gt[: a.limit or None]:
         f = out / f"{pg['id']}.md"
         if f.exists():

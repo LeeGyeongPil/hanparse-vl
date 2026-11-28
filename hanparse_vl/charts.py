@@ -1,0 +1,296 @@
+"""공공 통계 표로 한국어 차트를 그려 '차트 → 표' 학습·평가 데이터를 만든다 (D-012, D-012a).
+
+  uv run --with matplotlib python -m hanparse_vl.charts [--ds data/ds] [--out data/charts] [--synth 1200]
+
+- 원천: dataset.py 쪽 데이터의 실제 데이터 표(HWPX, 공공누리 0·1유형 보도자료). 병합 칸을 펼쳐 격자로 만들고,
+  머리 행(1~2줄)과 첫 열(범주) 아래가 모두 숫자인 열을 계열로 쓴다(뒤집은 표도 시도).
+- 분할은 원래 문서 분할을 따른다. 평가(test) 차트는 실제 수치 그대로, 학습 차트는 실제 표 + 값 흔들기 +
+  한국어 범주 어휘로 만든 합성 표(--synth 개)로 늘린다.
+- 차트 종류: 세로·가로 막대, 묶은 막대, 누적 막대, 꺾은선, 원. 글꼴·색·크기·값 표시·격자·범례 위치를 무작위로
+  (차트 id 해시 시드라 다시 만들어도 같다).
+- 정답 형식: `<figure>\\n제목\\n<table>…</table>\\n</figure>` — 첫 행은 [구분, 계열…], 이후 [범주, 값…].
+- 출력: <out>/{train,val,test}.jsonl, <out>/img/<id>.png, 평가 세트 data/bench/gt_chart.json(--set chart)
+"""
+from __future__ import annotations
+
+import argparse, hashlib, html, json, random, re
+from pathlib import Path
+
+NUM = re.compile(r"[-+△▲▼]?\d[\d,]*(?:\.\d+)?")
+UNIT = re.compile(r"[\d.,\s%()△▲▼+\-~]|%p|원|명|건|개소|개|억|조|만|천|배|톤|포인트|곳|가구|호|회|년|월|일|시간|분|㎡|ha|km|kg|t|p")
+FONTS = ["Apple SD Gothic Neo", "AppleGothic", "AppleMyungjo", "Noto Sans Korean", "Pretendard", "NanumGothic", "Noto Sans CJK KR"]
+PALETTES = [
+    ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#6a4ce2"],
+    ["#1f4e79", "#2e75b6", "#9dc3e6", "#c55a11", "#f4b183", "#7f7f7f"],
+    ["#4472c4", "#ed7d31", "#a5a5a5", "#ffc000", "#5b9bd5", "#70ad47"],
+    ["#003f5c", "#58508d", "#bc5090", "#ff6361", "#ffa600", "#2f4b7c"],
+    ["#2d6a4f", "#40916c", "#74c69d", "#b7e4c7", "#e9c46a", "#e76f51"],
+]
+VOCAB = {
+    "지역": ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"],
+    "연도": [f"{y}년" for y in range(2015, 2027)],
+    "월": [f"{m}월" for m in range(1, 13)],
+    "분기": ["1분기", "2분기", "3분기", "4분기"],
+    "연령대": ["20대 이하", "30대", "40대", "50대", "60대", "70대 이상"],
+    "업종": ["제조업", "건설업", "도소매업", "숙박음식업", "정보통신업", "금융보험업", "보건복지업", "교육서비스업"],
+    "품목": ["반도체", "자동차", "석유제품", "선박", "일반기계", "철강", "디스플레이", "무선통신", "화장품", "농수산식품"],
+    "기관": ["중앙부처", "지방자치단체", "공기업", "준정부기관", "기타공공기관"],
+}
+SERIES_VOCAB = ["전체", "남성", "여성", "수출", "수입", "전년", "금년", "목표", "실적", "계획", "증감", "예산", "집행",
+                "신청", "선정", "건수", "금액", "인원", "비율"]
+UNITS = ["", "(명)", "(건)", "(억원)", "(%)", "(천톤)", "(개소)", "(조원)", "(만명)"]
+
+
+# ---------------- 표 → 차트 데이터 ----------------
+def num(s: str) -> float | None:
+    """칸 글자를 숫자로. 숫자 외 글자가 많으면(설명 칸) None."""
+    m = NUM.search(s)
+    if not m or len(UNIT.sub("", s)) > 2:
+        return None
+    t = m.group(0)
+    neg = t[0] in "-△▼"
+    try:
+        v = float(t.lstrip("-+△▲▼").replace(",", ""))
+    except ValueError:
+        return None
+    return -v if neg else v
+
+
+def grid(e: dict) -> list[list[str]]:
+    """병합 칸을 펼친 격자(칸 글자는 공백 정리)."""
+    g = [[""] * e["cols"] for _ in range(e["rows"])]
+    for c in e["cells"]:
+        for i in range(c["r"], min(c["r"] + c["rs"], e["rows"])):
+            for j in range(c["c"], min(c["c"] + c["cs"], e["cols"])):
+                g[i][j] = " ".join(c["text"].split())
+    return g
+
+
+def _from_grid(g: list[list[str]]) -> dict | None:
+    R, C = len(g), len(g[0]) if g else 0
+    if R < 2 or C < 2:
+        return None
+    h = 0
+    while h < R and not any(num(x) is not None for x in g[h][1:]):
+        h += 1
+    if not 1 <= h <= 2 or h >= R:
+        return None
+    cats = [r[0] for r in g[h:]]
+    if len(cats) < 2 or len(cats) > 15 or not all(cats) or len(set(cats)) != len(cats):
+        return None
+    series = []
+    for j in range(1, C):
+        vals = [num(r[j]) for r in g[h:]]
+        if all(v is not None for v in vals):
+            name = " ".join(dict.fromkeys(g[i][j] for i in range(h) if g[i][j])) or f"계열{j}"
+            series.append([name, vals])
+    names = [s[0] for s in series]
+    if not series or len(set(names)) != len(names):
+        return None
+    return {"corner": " ".join(dict.fromkeys(g[i][0] for i in range(h) if g[i][0])) or "구분",
+            "cats": cats, "series": series}
+
+
+def chart_data(e: dict) -> dict | None:
+    """데이터 표에서 차트로 그릴 수 있는 (구분, 범주, 계열) 을 뽑는다. 원래 방향이 안 되면 뒤집어 본다."""
+    g = grid(e)
+    d = _from_grid(g)
+    if d is None:
+        d = _from_grid([list(r) for r in zip(*g)])
+    return d
+
+
+TIME = re.compile(r"\d{1,2}:\d{2}")
+
+
+def same_scale(d: dict, k: int) -> dict | None:
+    """한 축에 그릴 수 있게: 가장 큰 값의 1/30 이상인 계열만(최대 k개), 그 계열에서 모두 1/30 미만인 범주는 뺀다
+    (막대가 보이지 않는 범주). 일정표(시각 범주)는 차트로 쓰지 않는다."""
+    if any(TIME.search(c) for c in d["cats"]):
+        return None
+    top = max(max(abs(v) for v in s[1]) for s in d["series"]) or 1
+    series = [s for s in d["series"] if max(abs(v) for v in s[1]) >= top / 30][:k]
+    keep = [i for i in range(len(d["cats"])) if max(abs(s[1][i]) for s in series) >= top / 30]
+    if len(keep) < 2:
+        return None
+    return {**d, "cats": [d["cats"][i] for i in keep], "series": [[n, [v[i] for i in keep]] for n, v in series]}
+
+
+# ---------------- 그리기 ----------------
+def fmt(v: float, dec: int) -> str:
+    return f"{v:,.{dec}f}"
+
+
+def decimals(vals: list[float]) -> int:
+    return max((len(f"{abs(v):.6f}".rstrip("0").split(".")[1]) for v in vals), default=0)
+
+
+def render(spec: dict, path: Path, rng: random.Random) -> dict:
+    """spec(cats, series, title, corner) 을 무작위 양식으로 그리고, 실제로 그린 내용(종류·값 표시 여부)을 돌려준다."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib import font_manager
+
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    font = rng.choice([f for f in FONTS if f in have] or ["sans-serif"])
+    plt.rcParams.update({"font.family": font, "axes.unicode_minus": False})
+    cats, series = spec["cats"], spec["series"]
+    pos = all(v > 0 for s in series for v in s[1])
+    kinds = ["bar", "barh", "line"] + (["pie"] if len(series) == 1 and pos and len(cats) <= 8 else [])
+    if len(series) > 1:
+        kinds += ["group", "group"] + (["stack"] if pos else [])
+    kind = rng.choice(kinds)
+    if kind in ("bar", "barh", "pie"):
+        series = series[:1]
+    pal = rng.choice(PALETTES)
+    dec = decimals([v for s in series for v in s[1]])
+    labels = rng.random() < (0.75 if kind != "pie" else 0.95)
+    w, h = rng.choice([(6.4, 4.0), (7.2, 4.2), (5.6, 4.2), (8.0, 4.6), (6.0, 5.0)])
+    fig, ax = plt.subplots(figsize=(w + 0.25 * max(0, len(cats) - 8), h), dpi=rng.choice([110, 130, 150]))
+    x = list(range(len(cats)))
+    fs = rng.choice([8, 9, 10])
+    rot = 45 if max(len(c) for c in cats) * len(cats) > 40 else 0
+    if kind == "pie":
+        vals = series[0][1]
+        wedges, *_ = ax.pie(vals, labels=cats, colors=(pal * 3)[:len(cats)], startangle=90, counterclock=False,
+                            autopct=(lambda p, it=iter(vals): fmt(next(it), dec)) if labels else None,
+                            textprops={"fontsize": fs}, wedgeprops={"linewidth": 1.5, "edgecolor": "white"})
+        ax.axis("equal")
+    elif kind == "line":
+        for k, (name, vals) in enumerate(series[:3]):
+            ax.plot(x, vals, marker=rng.choice(["o", "s", "^", "D"]), color=pal[k], linewidth=2, label=name)
+            if labels:
+                for xi, v in zip(x, vals):
+                    ax.annotate(fmt(v, dec), (xi, v), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=fs - 1)
+        series = series[:3]
+    else:
+        n = len(series) if kind == "group" else 1
+        bw = 0.8 / n
+        base = [0.0] * len(cats)
+        for k, (name, vals) in enumerate(series):
+            off = (k - (n - 1) / 2) * bw if kind == "group" else 0
+            xs = [xi + off for xi in x]
+            bot = base if kind == "stack" else None
+            if kind == "barh":
+                bars = ax.barh(xs, vals, height=bw * 0.9, color=pal[k], label=name)
+            else:
+                bars = ax.bar(xs, vals, width=bw * 0.9, bottom=bot, color=pal[k], label=name)
+            if labels:
+                ax.bar_label(bars, labels=[fmt(v, dec) for v in vals], fontsize=fs - 1,
+                             label_type="center" if kind == "stack" else "edge", padding=2)
+            if kind == "stack":
+                base = [b + v for b, v in zip(base, vals)]
+        if kind == "barh":
+            ax.set_yticks(x); ax.set_yticklabels(cats, fontsize=fs); ax.invert_yaxis()
+        else:
+            ax.set_xticks(x); ax.set_xticklabels(cats, fontsize=fs, rotation=rot, ha="right" if rot else "center")
+    if kind != "pie":
+        if rng.random() < 0.6:
+            ax.grid(axis="x" if kind == "barh" else "y", color="#dddddd", linewidth=0.6)
+            ax.set_axisbelow(True)
+        for s in ("top", "right"):
+            ax.spines[s].set_visible(rng.random() < 0.3)
+        ax.tick_params(labelsize=fs)
+        if len(series) > 1:
+            ax.legend(fontsize=fs, frameon=rng.random() < 0.5, loc=rng.choice(["best", "upper left", "upper right"]))
+    if spec.get("title"):
+        ax.set_title(spec["title"], fontsize=fs + 3, loc=rng.choice(["left", "center"]))
+    fig.tight_layout()
+    fig.savefig(path, facecolor="white")
+    plt.close(fig)
+    return {"kind": kind, "labels": labels, "series": series, "dec": dec}
+
+
+def target(title: str, corner: str, cats: list, series: list, dec: int) -> str:
+    esc = html.escape
+    head = "<tr>" + "".join(f"<th>{esc(t)}</th>" for t in [corner] + [s[0] for s in series]) + "</tr>"
+    body = "".join("<tr>" + f"<td>{esc(c)}</td>" + "".join(f"<td>{fmt(s[1][i], dec)}</td>" for s in series) + "</tr>"
+                   for i, c in enumerate(cats))
+    return "<figure>\n" + (f"{title}\n" if title else "") + f"<table>{head}{body}</table>\n</figure>"
+
+
+def synth_spec(rng: random.Random) -> dict:
+    """한국어 범주 어휘와 그럴듯한 수치로 만든 합성 표."""
+    key = rng.choice(list(VOCAB))
+    voc = VOCAB[key]
+    n = rng.randint(3, min(len(voc), 12))
+    start = rng.randint(0, len(voc) - n) if key in ("연도", "월", "분기", "연령대") else None
+    cats = voc[start:start + n] if start is not None else rng.sample(voc, n)
+    k = rng.choice([1, 1, 2, 2, 3])
+    names = rng.sample(SERIES_VOCAB, k)
+    mag = 10 ** rng.randint(0, 5)
+    dec = rng.choice([0, 0, 0, 1, 1, 2]) if mag < 1000 else 0
+    series = []
+    for nm in names:
+        base = rng.uniform(0.2, 1.0) * mag
+        vals = [round(max(0.01, base * rng.uniform(0.3, 1.6)), dec) for _ in cats]
+        series.append([nm, vals])
+    unit = rng.choice(UNITS)
+    title = rng.choice(["", f"{key}별 {names[0]} 현황{(' ' + unit) if unit else ''}", f"{names[0]} 추이", f"{key}별 비교"])
+    return {"cats": cats, "series": series, "title": title, "corner": key}
+
+
+def jitter(spec: dict, rng: random.Random) -> dict:
+    """실제 표 값을 흔든 학습용 변형(같은 자릿수 유지)."""
+    dec = decimals([v for s in spec["series"] for v in s[1]])
+    series = [[n, [round(v * rng.uniform(0.6, 1.4), dec) for v in vals]] for n, vals in spec["series"]]
+    return {**spec, "series": series}
+
+
+# ---------------- 만들기 ----------------
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ds", default="data/ds")
+    ap.add_argument("--out", default="data/charts")
+    ap.add_argument("--synth", type=int, default=1200, help="학습용 합성 차트 수")
+    ap.add_argument("--per-table", type=int, default=3, help="실제 표 하나당 그릴 차트 수(학습은 값 흔들기 포함)")
+    a = ap.parse_args()
+    ds, out = Path(a.ds), Path(a.out)
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    stats = {}
+    for split in ("train", "val", "test"):
+        rows = []
+        jobs = []
+        for line in open(ds / f"{split}.jsonl"):
+            r = json.loads(line)
+            for ti, e in enumerate(x for x in r["elements"] if x["type"] == "table" and not x.get("layout")):
+                d = chart_data(e)
+                d = same_scale(d, 4) if d else None
+                if d:
+                    for k in range(a.per_table):
+                        jobs.append((f"{r['id']}_t{ti}_c{k}", r["doc"], d, k))
+        if split == "train":
+            jobs += [(f"synth_{i:05d}", "synth", None, 0) for i in range(a.synth)]
+        for cid, doc, d, k in jobs:
+            rng = random.Random(int(hashlib.sha1(cid.encode()).hexdigest(), 16))
+            if d is None:
+                spec = synth_spec(rng)
+            else:
+                spec = jitter(d, rng) if split == "train" and k > 0 else dict(d)
+                spec["title"] = rng.choice(["", d["corner"] if d["corner"] != "구분" else "", f"{d['series'][0][0]} 현황"])
+            img = out / "img" / f"{cid}.png"
+            drawn = render(spec, img, rng)
+            ser = drawn["series"]
+            el = {"type": "chart", "kind": drawn["kind"], "labels": drawn["labels"], "title": spec["title"],
+                  "corner": spec["corner"], "cats": spec["cats"], "series": ser}
+            rows.append({"id": cid, "doc": doc, "page": 1, "split": split, "image": f"img/{cid}.png", "image_area": 1.0,
+                         "target_md": target(spec["title"], spec["corner"], spec["cats"], ser, drawn["dec"]),
+                         "elements": [el]})
+        with open(out / f"{split}.jsonl", "w") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        stats[split] = {"charts": len(rows), "real_tables": len({j[0].rsplit('_c', 1)[0] for j in jobs if j[2]}),
+                        "kinds": {k: sum(r["elements"][0]["kind"] == k for r in rows) for k in
+                                  ("bar", "barh", "group", "stack", "line", "pie")}}
+        if split == "test":
+            gt = [{"id": r["id"], "doc": r["doc"], "page": 1, "image": str((out / r["image"]).resolve()),
+                   "image_area": 1.0, "kind": "chart", "elements": r["elements"]} for r in rows]
+            Path("data/bench").mkdir(parents=True, exist_ok=True)
+            json.dump(gt, open("data/bench/gt_chart.json", "w"), ensure_ascii=False, indent=1)
+    (out / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=1))
+    print(json.dumps(stats, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

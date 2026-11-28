@@ -43,3 +43,11 @@ def test_image_text_inside_figure_block_scores_full(tmp_path, monkeypatch):
 def test_image_text_outside_figure_block_counts_only_for_all_text(tmp_path, monkeypatch):
     agg = _score(tmp_path, monkeypatch, "붙임 일정표\n\n09:30 등록\n10:00 개회사 축사")
     assert agg["fig_text_1mCER"] == 0.0 and agg["all_text_1mCER"] == 1.0 and agg["text_1mCER"] < 0.5
+
+
+def test_number_heavy_figure_text_is_treated_as_chart():
+    from hanparse_vl.figtext import keep_text
+    chart = "64.0 ('25)\n87.1 61.7 (23)\n76.9 72.4\n62.5 65.2 63.0 63.7 59.5\n대전 세종 대구"
+    schedule = ("시간 프로그램\n09:30~10:00 등록 및 참석자 안내\n10:00~10:10 개회사 - 처장 (국가데이터처)\n"
+                "10:10~10:15 축사 - 혁신관 (대전광역시)\n세션 1: 변화하는 범죄환경과 국제표준 대응")
+    assert not keep_text(chart) and keep_text(schedule)

@@ -20,14 +20,26 @@ from rapidfuzz.distance import Levenshtein
 BL = Path("data/bench")
 WS = re.compile(r"\s+")
 
-PROMPT = (
+_RULES = (
     "이 문서 쪽 이미지를 그대로 옮겨 적어라. 규칙:\n"
     "1. 보이는 글자를 빠짐없이, 사람이 읽는 순서대로 Markdown 으로 쓴다(다단이면 왼쪽 단을 끝까지 읽은 뒤 오른쪽 단).\n"
     "2. 표는 반드시 HTML <table> 로 쓰고, 병합된 칸은 rowspan/colspan 으로 표시한다.\n"
-    "3. 사진·그림·차트·포스터 같은 이미지 영역은 <figure> 와 </figure> 사이 한 블록으로 감싸고, "
-    "이미지 속 글자는 그 블록 안에 읽는 순서대로 옮겨 적는다(글자가 없으면 빈 블록).\n"
-    "4. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."
 )
+# 지시문 판(학습과 실행은 같은 판을 써야 한다). v2: 그림 속 글자(D-010), v3: + 차트는 제목과 수치 표(D-012a)
+PROMPTS = {
+    "v2": _RULES + (
+        "3. 사진·그림·차트·포스터 같은 이미지 영역은 <figure> 와 </figure> 사이 한 블록으로 감싸고, "
+        "이미지 속 글자는 그 블록 안에 읽는 순서대로 옮겨 적는다(글자가 없으면 빈 블록).\n"
+        "4. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."),
+    "v3": _RULES + (
+        "3. 사진·그림·포스터 같은 이미지 영역은 <figure> 와 </figure> 사이 한 블록으로 감싸고, "
+        "이미지 속 글자는 그 블록 안에 읽는 순서대로 옮겨 적는다(글자가 없으면 빈 블록).\n"
+        "4. 차트(막대·꺾은선·원 등)는 <figure> 블록 안에 제목을 한 줄로 쓰고, 그래프의 수치를 HTML <table> 로 옮긴다"
+        "(첫 행은 구분과 계열 이름, 이후 행은 범주와 값).\n"
+        "5. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."),
+}
+PROMPT_DEFAULT = "v2"
+PROMPT = PROMPTS[PROMPT_DEFAULT]
 FIG = re.compile(r"<figure\b.*?(?:</figure>|\Z)", re.S | re.I)  # 그림 블록(속 글자 포함)은 본문 글자 채점에서 뺀다
 FIG_INNER = re.compile(r"<figure\b[^>]*>(.*?)(?:</figure>|\Z)", re.S | re.I)
 
@@ -232,6 +244,62 @@ def gt_rows(e) -> list:
     return [r for r in rows if r]
 
 
+def table_grid(rows) -> list[list[str]]:
+    """TableParser 행(글자, rowspan, colspan)을 병합 칸을 펼친 글자 격자로."""
+    g: dict[tuple[int, int], str] = {}
+    for i, r in enumerate(rows):
+        j = 0
+        for text, rs, cs in r:
+            while (i, j) in g:
+                j += 1
+            for a in range(rs):
+                for b in range(cs):
+                    g[(i + a, j + b)] = text
+            j += cs
+    if not g:
+        return []
+    R, C = max(k[0] for k in g) + 1, max(k[1] for k in g) + 1
+    return [[g.get((i, j), "") for j in range(C)] for i in range(R)]
+
+
+def chart_score(raw: str, el: dict, tol_label: float = 0.01, tol_read: float = 0.05) -> float:
+    """차트 → 표 수치 일치(D-012). 정답 (범주, 계열, 값) 마다 예측 표에서 범주·계열 이름이 맞는 칸(행·열 어느 방향이든)을
+    찾아 값이 허용 오차 안이면 맞음. 값이 그림에 적혀 있으면 1%, 눈금으로 읽어야 하면 5%. 계열이 하나면 계열 이름은 보지 않는다."""
+    from .charts import num as cnum
+    tp = TableParser(); tp.feed(md_tables_to_html(raw))
+    grids = [table_grid(t) for t in tp.tables if t]
+    tol = tol_label if el.get("labels") else tol_read
+    triples = [(c, s[0], s[1][i]) for s in el["series"] for i, c in enumerate(el["cats"])]
+    if not grids or not triples:
+        return 0.0
+    def find(g, key, axis):  # axis 0: 첫 열(행 이름), 1: 첫 행(열 이름)
+        names = [r[0] for r in g] if axis == 0 else g[0]
+        best = max(range(len(names)), key=lambda i: fuzz.ratio(canon(key), canon(names[i])))
+        return best if fuzz.ratio(canon(key), canon(names[best])) >= 70 else None
+    best_ok = 0
+    for g in grids:
+        ok = 0
+        for cat, ser, v in triples:
+            hit = None
+            for ax_c, ax_s in ((0, 1), (1, 0)):
+                ci = find(g, cat, ax_c)
+                if ci is None:
+                    continue
+                if len(el["series"]) == 1:
+                    cells = g[ci][1:] if ax_c == 0 else [r[ci] for r in g[1:]]
+                    vals = [x for x in (cnum(c) for c in cells) if x is not None]
+                    hit = vals[0] if vals else None
+                else:
+                    si = find(g, ser, ax_s)
+                    if si is not None:
+                        hit = cnum(g[ci][si] if ax_c == 0 else g[si][ci])
+                if hit is not None:
+                    break
+            ok += hit is not None and abs(hit - v) <= tol * max(abs(v), 1e-9)
+        best_ok = max(best_ok, ok)
+    return best_ok / len(triples)
+
+
 def score(model: str, tag: str = "", gset: str = "test") -> None:
     gt = json.load(open(gt_file(gset)))
     pdir = pred_dir(model, tag)
@@ -241,6 +309,11 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         if not f.exists():
             continue
         raw = f.read_text()
+        charts = [e for e in pg["elements"] if e["type"] == "chart"]
+        if charts:  # 차트 세트: 수치 일치만 본다
+            per.append({"id": pg["id"], "chart": round(chart_score(raw, charts[0]), 4), "kind": charts[0]["kind"],
+                        "labels": charts[0]["labels"]})
+            continue
         n_fig = len(FIG.findall(raw))
         md = md_tables_to_html(FIG.sub("", raw))
         pt, gtt = plain(md), gt_text(pg)
@@ -280,6 +353,14 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
                     "fig_text": None if fig_score is None else round(fig_score, 4), "all_text": round(all_score, 4)})
     def mean(xs):
         xs = [x for x in xs if x is not None]; return round(sum(xs) / len(xs), 4) if xs else None
+    if per and "chart" in per[0]:
+        agg = {"model": model, "pages": len(per), "chart_value_acc": mean([p["chart"] for p in per]),
+               "with_labels": mean([p["chart"] for p in per if p["labels"]]),
+               "without_labels": mean([p["chart"] for p in per if not p["labels"]]),
+               "by_kind": {k: mean([p["chart"] for p in per if p["kind"] == k]) for k in sorted({p["kind"] for p in per})}}
+        json.dump({"agg": agg, "pages": per}, open(pdir / f"_score_{gset}.json", "w"), ensure_ascii=False, indent=1)
+        print(json.dumps(agg, ensure_ascii=False, indent=1))
+        return
     allt = [t for p in per for t in p["tables"]]
     agg = {"model": model, "pages": len(per), "text_1mCER": mean([p["text"] for p in per]),
            "table_TEDS": mean(allt), "data_tables": len(allt), "tables_found": sum(t > 0 for t in allt),

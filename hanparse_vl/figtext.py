@@ -47,13 +47,15 @@ def fill_figures(target_md: str, texts: list[str]) -> str:
 GOOD = re.compile(r"[가-힣A-Za-z0-9\s.,:;()\[\]<>~\-+/%·•※▶○●□■◆◇「」『』'\"!?&*=@#~∼①-⑳]")
 
 
-def keep_text(text: str, min_lines: int = 3, min_chars: int = 30, min_good: float = 0.9) -> bool:
+def keep_text(text: str, min_lines: int = 3, min_chars: int = 30, min_good: float = 0.9, max_digits: float = 0.35) -> bool:
     """글자 위주 그림인가: 2자 이상 줄이 min_lines 개 이상, 공백 뺀 글자 min_chars 자 이상,
-    한글 음절·영숫자·흔한 기호 비율 min_good 이상. (깨진 OCR 은 자모·낯선 기호가 섞이고 짧다)"""
+    한글 음절·영숫자·흔한 기호 비율 min_good 이상, 숫자 비율 max_digits 미만. (깨진 OCR 은 자모·낯선 기호가 섞이고 짧다)"""
     lines = [l for l in text.splitlines() if len(l.strip()) >= 2]
     chars = "".join(text.split())
     if len(lines) < min_lines or len(chars) < min_chars:
         return False
+    if sum(ch.isdigit() for ch in chars) / len(chars) >= max_digits:
+        return False  # 숫자 위주 = 차트로 본다. 차트는 표로 쓰는 형식이라(D-012a) 줄 글자 정답과 충돌하므로 비워 둔다
     return sum(bool(GOOD.match(ch)) for ch in chars) / len(chars) >= min_good
 
 
