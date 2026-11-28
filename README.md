@@ -73,6 +73,9 @@ uv run python -m hanparse_vl.dataset
 uv sync --extra ocr
 uv run --extra ocr python -m hanparse_vl.figtext
 
+# 3-2) 차트 → 표 데이터(평가 세트 data/bench/gt_chart.json 포함)
+uv run --with matplotlib python -m hanparse_vl.charts
+
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60
@@ -84,11 +87,11 @@ uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0 --set dev
 
 # 6) Apple Silicon 에서 LoRA 학습(MLX) → 실행 → 채점
 uv sync --extra mlx
-uv run python -m hanparse_vl.sft --out data/sft
+uv run python -m hanparse_vl.sft --prompt v3 --extra data/charts --out data/sft
 uv run --extra mlx python -m mlx_vlm.train --model mlx-community/Qwen3.5-4B-4bit --data data/sft \
   --train-type lora --lora-rank 8 --lora-alpha 16 --learning-rate 1e-4 --batch-size 1 --iters 30 \
   --grad-checkpoint --max-seq-length 6144 --train-on-completions --output-path runs/lora
-uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4B-4bit --adapter runs/lora --tag lora --set dev
+uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4B-4bit --adapter runs/lora --tag lora --prompt v3 --set dev
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
@@ -103,6 +106,7 @@ uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 | `hanparse_vl/dataset.py` | 깨끗한 쪽만 골라 쪽 이미지 + 학습 정답(`target_md`) + 채점 정답 생성, 문서 단위 고정 분할 |
 | `hanparse_vl/bench.py` | 평가 세트(전체·층화 dev 표본) 생성, Ollama 실행, 채점(글자 1−CER, 표 TEDS, 읽기 순서 Kendall τ, 그림 블록 수) |
 | `hanparse_vl/figtext.py` | 그림 영역을 원본 해상도로 다시 그려 macOS 내장 OCR 로 읽고, 글자 위주 그림만 그림 블록 안 가짜 정답으로 넣기 |
+| `hanparse_vl/charts.py` | 데이터 표(공공 통계)로 한국어 차트(막대·꺾은선·원 등)를 무작위 양식으로 그려 '차트 → 표' 학습·평가 데이터 만들기 |
 | `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
 | `hanparse_vl/mlx_run.py` | MLX 로 모델(+LoRA 어댑터)을 평가 쪽마다 실행해 채점용 예측 파일 생성 |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
