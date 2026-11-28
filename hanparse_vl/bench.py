@@ -24,11 +24,12 @@ PROMPT = (
     "이 문서 쪽 이미지를 그대로 옮겨 적어라. 규칙:\n"
     "1. 보이는 글자를 빠짐없이, 사람이 읽는 순서대로 Markdown 으로 쓴다(다단이면 왼쪽 단을 끝까지 읽은 뒤 오른쪽 단).\n"
     "2. 표는 반드시 HTML <table> 로 쓰고, 병합된 칸은 rowspan/colspan 으로 표시한다.\n"
-    "3. 사진·그림·차트·포스터 같은 이미지 영역은 <figure>이미지 내용 한두 문장 설명</figure> 한 블록으로 쓰고, "
-    "이미지 속 글자는 본문으로 옮기지 않는다.\n"
+    "3. 사진·그림·차트·포스터 같은 이미지 영역은 <figure> 와 </figure> 사이 한 블록으로 감싸고, "
+    "이미지 속 글자는 그 블록 안에 읽는 순서대로 옮겨 적는다(글자가 없으면 빈 블록).\n"
     "4. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."
 )
-FIG = re.compile(r"<figure\b.*?(?:</figure>|\Z)", re.S | re.I)  # 그림 블록(설명 포함)은 글자 채점에서 뺀다
+FIG = re.compile(r"<figure\b.*?(?:</figure>|\Z)", re.S | re.I)  # 그림 블록(속 글자 포함)은 본문 글자 채점에서 뺀다
+FIG_INNER = re.compile(r"<figure\b[^>]*>(.*?)(?:</figure>|\Z)", re.S | re.I)
 
 
 # ---------------- 정답 만들기 ----------------
@@ -174,10 +175,13 @@ def plain(md: str) -> str:
     return canon(htmllib.unescape(s))
 
 
-def gt_text(pg) -> str:
+def gt_text(pg, figures: bool = False) -> str:
+    """정답 글. figures=True 면 그림 속 글자(OCR 가짜 정답, D-010)를 그 자리에 넣는다."""
     parts = []
     for e in pg["elements"]:
         if e["type"] == "figure":
+            if figures:
+                parts.append(e.get("text", ""))
             continue
         parts.append(e["text"] if e["type"] == "para" else "".join(c["text"] for c in e["cells"]))
     return canon("".join(parts))
@@ -241,6 +245,13 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         md = md_tables_to_html(FIG.sub("", raw))
         pt, gtt = plain(md), gt_text(pg)
         text_score = max(0.0, 1 - Levenshtein.distance(pt, gtt) / max(len(gtt), 1))
+        # 그림 속 글자(D-010, 가짜 정답): 그림 블록 안 글자끼리, 그리고 블록 표시와 상관없이 쪽 전체 글자로도 본다
+        gfig = canon("".join(e.get("text", "") for e in pg["elements"] if e["type"] == "figure"))
+        pfig = plain("".join(FIG_INNER.findall(raw)))
+        fig_score = max(0.0, 1 - Levenshtein.distance(pfig, gfig) / len(gfig)) if len(gfig) >= 10 else None
+        gall = gt_text(pg, figures=True)
+        pall = plain(md_tables_to_html(FIG_INNER.sub(lambda m: "\n" + m.group(1) + "\n", raw)))
+        all_score = max(0.0, 1 - Levenshtein.distance(pall, gall) / max(len(gall), 1))
         # 표: 정답 표마다 가장 비슷한 예측 표(1:1, 탐욕)와 TEDS. 못 찾으면 0
         tp = TableParser(); tp.feed(md); preds = [t for t in tp.tables if t]
         tscores, used = [], set()
@@ -265,7 +276,8 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         tau = (conc - disc) / (conc + disc) if conc + disc else None
         per.append({"id": pg["id"], "text": round(text_score, 4), "tables": tscores, "order_tau": tau,
                     "n_tables": len(tscores), "pred_tables": len(preds), "image_area": pg.get("image_area", 0.0),
-                    "figures": sum(e["type"] == "figure" for e in pg["elements"]), "pred_figures": n_fig})
+                    "figures": sum(e["type"] == "figure" for e in pg["elements"]), "pred_figures": n_fig,
+                    "fig_text": None if fig_score is None else round(fig_score, 4), "all_text": round(all_score, 4)})
     def mean(xs):
         xs = [x for x in xs if x is not None]; return round(sum(xs) / len(xs), 4) if xs else None
     allt = [t for p in per for t in p["tables"]]
@@ -275,7 +287,11 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
            # 그림이 쪽의 2% 미만인 '글 쪽'만의 글자 점수(그림 속 글자 영향 없이 보기 위해)
            "text_pages": sum(p["image_area"] < 0.02 for p in per),
            "text_1mCER_text_pages": mean([p["text"] for p in per if p["image_area"] < 0.02]),
-           "figures": sum(p["figures"] for p in per), "pred_figures": sum(p["pred_figures"] for p in per)}
+           "figures": sum(p["figures"] for p in per), "pred_figures": sum(p["pred_figures"] for p in per),
+           # 그림 속 글자는 OCR 가짜 정답 기준(D-010). all = 본문 + 그림 글자 전체
+           "fig_text_pages": sum(p.get("fig_text") is not None for p in per),
+           "fig_text_1mCER": mean([p.get("fig_text") for p in per]),
+           "all_text_1mCER": mean([p["all_text"] for p in per])}
     json.dump({"agg": agg, "pages": per}, open(pdir / ("_score.json" if gset == "test" else f"_score_{gset}.json"), "w"), ensure_ascii=False, indent=1)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
 

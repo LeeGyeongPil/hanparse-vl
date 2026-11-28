@@ -31,3 +31,11 @@ def test_figure_blocks_are_removed_before_text_scoring():
 def test_gt_text_skips_figures():
     pg = {"elements": [{"type": "para", "text": "가 나"}, {"type": "figure", "bbox": [0, 0, 1, 1]}]}
     assert gt_text(pg) == "가나"
+
+
+def test_stacked_image_strips_merge_into_one_figure():
+    from hanparse_vl.dataset import merge_tiles
+    strips = [[50, 700 - 17 * k, 500, 717 - 17 * k] for k in range(18)]  # 포스터를 띠 18장으로
+    assert merge_tiles(strips) == [[50, 700 - 17 * 17, 500, 717]]
+    side = [[50, 100, 300, 400], [500, 100, 550, 400]]  # 떨어진 두 그림은 그대로
+    assert merge_tiles(side) == side

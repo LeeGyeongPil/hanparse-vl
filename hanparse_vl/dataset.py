@@ -49,13 +49,36 @@ def page_figures(page) -> tuple[list[list[float]], float]:
     for o in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=4):
         l, b, r, t = o.get_bounds()
         l, b, r, t = max(l, 0), max(b, 0), min(r, W), min(t, H)
-        if r > l and t > b and (r - l) * (t - b) / (W * H) >= FIG_MIN:
+        if r > l and t > b:
             boxes.append([l, b, r, t])
+    # 띠로 잘린 이미지를 먼저 합친 뒤 크기로 거른다(가는 띠 하나하나는 1% 미만일 수 있다)
+    boxes = [x for x in merge_tiles(boxes) if (x[2] - x[0]) * (x[3] - x[1]) / (W * H) >= FIG_MIN]
     inside = lambda a, o: a is not o and a[0] >= o[0] - 1 and a[1] >= o[1] - 1 and a[2] <= o[2] + 1 and a[3] <= o[3] + 1
     boxes = [a for a in boxes if not any(inside(a, o) for o in boxes)]
     boxes.sort(key=lambda a: (-a[3], a[0]))
     area = sum((r - l) * (t - b) for l, b, r, t in boxes) / (W * H)
     return boxes, round(min(area, 1.0), 4)
+
+
+def merge_tiles(boxes: list[list[float]], tol: float = 2.0) -> list[list[float]]:
+    """한 이미지를 가는 띠 여러 장으로 잘라 넣은 PDF 가 있다(포스터 18조각 등). 좌우 끝이 같고 위아래로 맞닿은
+    상자, 또는 위아래 끝이 같고 좌우로 맞닿은 상자를 하나로 합친다."""
+    bs = [list(b) for b in boxes]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(bs)):
+            for j in range(i + 1, len(bs)):
+                a, b = bs[i], bs[j]
+                vert = abs(a[0] - b[0]) <= tol and abs(a[2] - b[2]) <= tol and max(a[1], b[1]) - min(a[3], b[3]) <= tol
+                horiz = abs(a[1] - b[1]) <= tol and abs(a[3] - b[3]) <= tol and max(a[0], b[0]) - min(a[2], b[2]) <= tol
+                if vert or horiz:
+                    bs[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    del bs[j]; merged = True
+                    break
+            if merged:
+                break
+    return bs
 
 
 def place_figures(blocks: list[list[float]], figs: list[list[float]]) -> list[int]:
