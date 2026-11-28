@@ -1,0 +1,9 @@
+# 내려받은 원본 문서·렌더 이미지·중간 산출물은 올리지 않는다(재현 스크립트로 각자 받는다)
+data/raw/
+data/bench/
+data/purity.json
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
