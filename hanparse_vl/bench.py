@@ -26,11 +26,35 @@ PROMPT = (
     "이 문서 쪽 이미지를 그대로 옮겨 적어라. 규칙:\n"
     "1. 보이는 글자를 빠짐없이, 사람이 읽는 순서대로 Markdown 으로 쓴다(다단이면 왼쪽 단을 끝까지 읽은 뒤 오른쪽 단).\n"
     "2. 표는 반드시 HTML <table> 로 쓰고, 병합된 칸은 rowspan/colspan 으로 표시한다.\n"
-    "3. 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."
+    "3. 사진·그림·차트·포스터 같은 이미지 영역은 <figure>이미지 내용 한두 문장 설명</figure> 한 블록으로 쓰고, "
+    "이미지 속 글자는 본문으로 옮기지 않는다.\n"
+    "4. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."
 )
+FIG = re.compile(r"<figure\b.*?(?:</figure>|\Z)", re.S | re.I)  # 그림 블록(설명 포함)은 글자 채점에서 뺀다
 
 
 # ---------------- 정답 만들기 ----------------
+def is_layout(e: dict) -> bool:
+    """HWP 에서 표 기능으로 그린 레이아웃 상자인가(D-004 구조 규칙).
+
+    1칸 표, 1행 표(머리말 줄), 비어 있지 않은 칸이 4개 이하인 표는 레이아웃 상자로 본다.
+    레이아웃 상자는 글자 정확도로만 채점하고, 학습 정답에서도 표가 아닌 글로 낸다.
+    """
+    nonempty = sum(1 for c in e["cells"] if c["text"])
+    return e["rows"] * e["cols"] == 1 or e["rows"] == 1 or nonempty <= 4
+
+
+def build_gt_from_ds(ds: Path, split: str) -> None:
+    """데이터셋 분할(기본 test)을 그대로 평가 쪽 세트로 쓴다."""
+    BL.mkdir(parents=True, exist_ok=True)
+    rows = [json.loads(l) for l in open(ds / f"{split}.jsonl")]
+    gt = [{"id": r["id"], "doc": r["doc"], "page": r["page"], "image": str((ds / r["image"]).resolve()),
+           "image_area": r.get("image_area", 0.0), "elements": r["elements"]} for r in rows]
+    json.dump(gt, open(BL / "gt.json", "w"), ensure_ascii=False, indent=1)
+    print(f"{split}: pages {len(gt)} from {len({g['doc'] for g in gt})} docs, data tables "
+          f"{sum(e['type'] == 'table' and not e.get('layout') for g in gt for e in g['elements'])}")
+
+
 def build_gt(n: int) -> None:
     purity = json.load(open(RAW.parent / "purity.json"))
     sim = {(d, i): s for d, i, _t, _l, _p, s in purity}
@@ -55,7 +79,9 @@ def build_gt(n: int) -> None:
             for r in rs:  # HWP 순서 = 정답 읽기 순서
                 b = blocks[r["idx"]]
                 if b["type"] == "table":
-                    els.append({"type": "table", "rows": b["rows"], "cols": b["cols"], "cells": b["cells"]})
+                    el = {"type": "table", "rows": b["rows"], "cols": b["cols"], "cells": b["cells"]}
+                    el["layout"] = is_layout(el)
+                    els.append(el)
                 else:
                     els.append({"type": "para", "text": b["text"]})
             pid = f"{d.name}_p{p + 1}"
@@ -78,15 +104,19 @@ def build_gt(n: int) -> None:
 
 
 # ---------------- 실행 ----------------
-def run(model: str, host: str, think: bool) -> None:
+def pred_dir(model: str, tag: str = "") -> Path:
+    return BL / "pred" / (model.replace(":", "_") + (f"__{tag}" if tag else ""))
+
+
+def run(model: str, host: str, think: bool, tag: str = "") -> None:
     gt = json.load(open(BL / "gt.json"))
-    out = BL / "pred" / model.replace(":", "_"); out.mkdir(parents=True, exist_ok=True)
+    out = pred_dir(model, tag); out.mkdir(parents=True, exist_ok=True)
     stats = []
     for pg in gt:
         f = out / f"{pg['id']}.md"
         if f.exists():
             continue
-        img = base64.b64encode((BL / "img" / f"{pg['id']}.png").read_bytes()).decode()
+        img = base64.b64encode(Path(pg.get("image") or BL / "img" / f"{pg['id']}.png").read_bytes()).decode()
         body = {"model": model, "stream": True, "think": think,
                 "options": {"temperature": 0, "num_ctx": 16384, "num_predict": 6000},
                 "messages": [{"role": "user", "content": PROMPT, "images": [img]}]}
@@ -170,6 +200,8 @@ def plain(md: str) -> str:
 def gt_text(pg) -> str:
     parts = []
     for e in pg["elements"]:
+        if e["type"] == "figure":
+            continue
         parts.append(e["text"] if e["type"] == "para" else "".join(c["text"] for c in e["cells"]))
     return canon("".join(parts))
 
@@ -219,21 +251,23 @@ def gt_rows(e) -> list:
     return [r for r in rows if r]
 
 
-def score(model: str) -> None:
+def score(model: str, tag: str = "") -> None:
     gt = json.load(open(BL / "gt.json"))
-    pdir = BL / "pred" / model.replace(":", "_")
+    pdir = pred_dir(model, tag)
     per = []
     for pg in gt:
         f = pdir / f"{pg['id']}.md"
         if not f.exists():
             continue
-        md = md_tables_to_html(f.read_text())
+        raw = f.read_text()
+        n_fig = len(FIG.findall(raw))
+        md = md_tables_to_html(FIG.sub("", raw))
         pt, gtt = plain(md), gt_text(pg)
         text_score = max(0.0, 1 - Levenshtein.distance(pt, gtt) / max(len(gtt), 1))
         # 표: 정답 표마다 가장 비슷한 예측 표(1:1, 탐욕)와 TEDS. 못 찾으면 0
         tp = TableParser(); tp.feed(md); preds = [t for t in tp.tables if t]
         tscores, used = [], set()
-        for e in (e for e in pg["elements"] if e["type"] == "table"):
+        for e in (e for e in pg["elements"] if e["type"] == "table" and not e.get("layout", is_layout(e))):
             g = gt_rows(e); gtxt = "".join(c[0] for r in g for c in r)
             cand = [(fuzz.ratio(gtxt, "".join(c[0] for r in p for c in r)), i) for i, p in enumerate(preds) if i not in used]
             if cand and max(cand)[0] > 30:
@@ -253,13 +287,18 @@ def score(model: str) -> None:
                 conc += pos[i][1] < pos[j][1]; disc += pos[i][1] > pos[j][1]
         tau = (conc - disc) / (conc + disc) if conc + disc else None
         per.append({"id": pg["id"], "text": round(text_score, 4), "tables": tscores, "order_tau": tau,
-                    "n_tables": len(tscores), "pred_tables": len(preds)})
+                    "n_tables": len(tscores), "pred_tables": len(preds), "image_area": pg.get("image_area", 0.0),
+                    "figures": sum(e["type"] == "figure" for e in pg["elements"]), "pred_figures": n_fig})
     def mean(xs):
         xs = [x for x in xs if x is not None]; return round(sum(xs) / len(xs), 4) if xs else None
     allt = [t for p in per for t in p["tables"]]
     agg = {"model": model, "pages": len(per), "text_1mCER": mean([p["text"] for p in per]),
-           "table_TEDS": mean(allt), "tables": len(allt), "tables_found": sum(t > 0 for t in allt),
-           "order_tau": mean([p["order_tau"] for p in per])}
+           "table_TEDS": mean(allt), "data_tables": len(allt), "tables_found": sum(t > 0 for t in allt),
+           "order_tau": mean([p["order_tau"] for p in per]),
+           # 그림이 쪽의 2% 미만인 '글 쪽'만의 글자 점수(그림 속 글자 영향 없이 보기 위해)
+           "text_pages": sum(p["image_area"] < 0.02 for p in per),
+           "text_1mCER_text_pages": mean([p["text"] for p in per if p["image_area"] < 0.02]),
+           "figures": sum(p["figures"] for p in per), "pred_figures": sum(p["pred_figures"] for p in per)}
     json.dump({"agg": agg, "pages": per}, open(pdir / "_score.json", "w"), ensure_ascii=False, indent=1)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
 
@@ -268,13 +307,17 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     b = sp.add_parser("build-gt"); b.add_argument("--n", type=int, default=50)
+    b.add_argument("--ds", help="데이터셋 폴더(dataset.py 출력). 주면 그 분할을 평가 세트로 쓴다")
+    b.add_argument("--split", default="test")
     r = sp.add_parser("run"); r.add_argument("--model", required=True); r.add_argument("--host", default="http://localhost:11434")
     r.add_argument("--think", action="store_true")
     s = sp.add_parser("score"); s.add_argument("--model", required=True)
+    for x in (r, s):
+        x.add_argument("--tag", default="", help="같은 모델의 다른 실행(프롬프트 등)을 pred/<model>__<tag> 에 따로 둔다")
     a = ap.parse_args()
-    if a.cmd == "build-gt": build_gt(a.n)
-    elif a.cmd == "run": run(a.model, a.host, a.think)
-    else: score(a.model)
+    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split) if a.ds else build_gt(a.n)
+    elif a.cmd == "run": run(a.model, a.host, a.think, a.tag)
+    else: score(a.model, a.tag)
 
 
 if __name__ == "__main__":

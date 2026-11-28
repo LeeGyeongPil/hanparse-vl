@@ -36,3 +36,19 @@ def test_plain_keeps_angle_bracket_titles_and_drops_real_tags():
 
 def test_plain_drops_page_number_line():
     assert plain("본문\n- 3 -\n") == "본문"
+
+
+def cells(n_rows, n_cols, filled=None):
+    out = [{"r": r, "c": c, "rs": 1, "cs": 1, "text": "x"} for r in range(n_rows) for c in range(n_cols)]
+    if filled is not None:
+        for k, c in enumerate(out):
+            c["text"] = "x" if k < filled else ""
+    return out
+
+
+def test_is_layout_structure_rule():
+    from hanparse_vl.bench import is_layout
+    assert is_layout({"rows": 1, "cols": 1, "cells": cells(1, 1)})            # 제목 상자
+    assert is_layout({"rows": 1, "cols": 6, "cells": cells(1, 6)})            # 머리말 줄
+    assert is_layout({"rows": 3, "cols": 3, "cells": cells(3, 3, filled=4)})  # 칸 대부분 빈 소형
+    assert not is_layout({"rows": 3, "cols": 3, "cells": cells(3, 3)})        # 데이터 표

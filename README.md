@@ -60,14 +60,17 @@
 git clone https://github.com/LeeGyeongPil/hanparse-vl && cd hanparse-vl
 uv sync
 
-# 1) 연구에 쓴 문서를 그대로 내려받기(공공누리 제1유형 보도자료, 원본은 레포에 없음)
+# 1) 연구에 쓴 문서를 그대로 내려받기(공공누리 0·1유형 보도자료, 원본은 레포에 없음)
 uv run python -m hanparse_vl.collect --manifest data/manifest.jsonl
 
 # 2) HWPX 구조를 PDF 쪽 위치에 정렬하고, 정렬 정밀도 재기
 uv run python -m hanparse_vl.align --viz 3
 
-# 3) 정답 쪽 세트 만들기 → 모델 실행(Ollama) → 채점
-uv run python -m hanparse_vl.bench build-gt --n 50
+# 3) 쪽 단위 데이터셋 만들기(문서 단위 학습 8 : 검증 1 : 평가 1 고정 분할, 학습 정답 Markdown+HTML 표)
+uv run python -m hanparse_vl.dataset
+
+# 4) 평가 분할로 모델 실행(Ollama) → 채점
+uv run python -m hanparse_vl.bench build-gt --ds data/ds --split test
 ollama pull qwen3.5:4b-q8_0
 uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0
 uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
@@ -81,18 +84,19 @@ uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
 |---|---|
 | `hanparse_vl/collect.py` | 정책브리핑 보도자료에서 같은 이름의 HWPX+PDF 첨부 쌍 수집(요청 간 1초) |
 | `hanparse_vl/align.py` | HWPX 블록(문단·표 칸)을 PDF 글자 좌표에 정렬. 유일 앵커 + 기대 위치 최근접, 정밀도 측정 |
+| `hanparse_vl/dataset.py` | 깨끗한 쪽만 골라 쪽 이미지 + 학습 정답(`target_md`) + 채점 정답 생성, 문서 단위 고정 분할 |
 | `hanparse_vl/bench.py` | 쪽 정답 생성, Ollama 실행, 채점(글자 1−CER, 표 TEDS, 읽기 순서 Kendall τ) |
-| `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·제목·라이선스 표기). 원본 파일은 포함하지 않음 |
+| `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
 | `research/` | 연구 일지·실험 기록·관련 연구 정리 |
 
 ## 데이터와 라이선스
 
 - **코드**: Apache-2.0.
 - **원본 문서**: [대한민국 정책브리핑](https://www.korea.kr) 보도자료 첨부입니다.
-  - 각 쪽에 "텍스트에 한하여 공공누리 제1유형(출처표시)" 조건이 표시되어 있습니다.
+  - 보도자료마다 공공누리 유형이 다릅니다. "텍스트에 한하여" 제0유형 또는 제1유형(출처표시)이 표시된 문서만 씁니다. 2~4유형과 미부착 문서는 받지 않습니다.
   - **사진·이미지 등은 별도 저작권**입니다. 그래서 이 레포는 원본 파일·쪽 이미지·정답 텍스트를 올리지 않습니다. 목록과 재현 스크립트만 둡니다.
 - 학습한 모델과 데이터셋을 공개할 때의 범위는 연구 일지에 결정과 함께 기록합니다.
 
 ## 출처 표시
 
-본 연구는 대한민국 정책브리핑(www.korea.kr)의 공공누리 제1유형 자료를 이용합니다. HWP/HWPX 해석에는 [hwpdown](https://github.com/LeeGyeongPil/hwpdown)을 씁니다.
+본 연구는 대한민국 정책브리핑(www.korea.kr)의 공공누리 제0·1유형 자료를 이용합니다. HWP/HWPX 해석에는 [hwpdown](https://github.com/LeeGyeongPil/hwpdown)을 씁니다.

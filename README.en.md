@@ -58,7 +58,8 @@ git clone https://github.com/LeeGyeongPil/hanparse-vl && cd hanparse-vl
 uv sync
 uv run python -m hanparse_vl.collect --manifest data/manifest.jsonl   # download the same documents (not stored in this repo)
 uv run python -m hanparse_vl.align --viz 3                            # align HWPX blocks to PDF positions and measure precision
-uv run python -m hanparse_vl.bench build-gt --n 50
+uv run python -m hanparse_vl.dataset                                   # page dataset, fixed document-level split 8:1:1
+uv run python -m hanparse_vl.bench build-gt --ds data/ds --split test
 ollama pull qwen3.5:4b-q8_0
 uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0
 uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
@@ -67,9 +68,9 @@ uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
 ## Data and licence
 
 - **Code:** Apache-2.0.
-- **Source documents:** attachments of press releases on [korea.kr](https://www.korea.kr). Each page states that the **text** is under KOGL Type 1 (attribution). Photos and images have separate copyright holders.
+- **Source documents:** attachments of press releases on [korea.kr](https://www.korea.kr). The KOGL type differs per release; only releases whose **text** is under KOGL Type 0 or Type 1 (attribution) are used. Types 2–4 and unlicensed releases are skipped. Photos and images have separate copyright holders.
 - For that reason this repository does not include source files, page images or label text. It includes only the document list and the scripts to reproduce them.
 
 ## Attribution
 
-This research uses KOGL Type 1 material from the Korea Policy Briefing (www.korea.kr).
+This research uses KOGL Type 0 and Type 1 material from the Korea Policy Briefing (www.korea.kr).

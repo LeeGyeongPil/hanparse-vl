@@ -1,0 +1,171 @@
+"""정렬 결과로 쪽 단위 데이터셋을 만든다 (D-005).
+
+  uv run python -m hanparse_vl.dataset [--raw data/raw] [--out data/ds] [--scale 2]
+
+- 문서 단위로 학습/검증/평가를 나눈다: sha1(문서 id) % 10 → 0~7 train, 8 val, 9 test (고정, 누수 없음).
+- 쪽 선택: 블록 배정 100% 문서에서, 그 쪽 블록이 모두 한 쪽 안에 있고 정렬 정밀도 0.9 이상인 "깨끗한 쪽"만.
+- 쪽마다 두 가지 정답을 쓴다.
+  * target_md: 모델이 배울 출력(transcript 보기). 원문 띄어쓰기·자동 번호·제목 표시를 hwpdown 렌더러로 살리고,
+    데이터 표는 항상 HTML <table>(병합 칸 rowspan/colspan), 레이아웃 상자(bench.is_layout)는 줄 단위 글로 푼다.
+  * elements: 채점용 정답(bench.score 와 같은 형식).
+- 그림 자리(D-006): PDF 이미지 객체(쪽 넓이 1% 이상)마다 정답에 `<figure></figure>` 블록을 둔다.
+  HWPX 에는 이미지 속 글자가 없으므로, 모델은 그 자리를 그림 블록으로 내고 채점은 그림 블록 안을 글자 비교에서 뺀다.
+  위치: 그림 중심이 어떤 블록 상자 안이면 그 블록 뒤, 아니면 위쪽 끝이 그림보다 아래인 첫 블록 앞.
+- 출력: <out>/{train,val,test}.jsonl, <out>/img/<쪽 id>.png, <out>/stats.json
+"""
+from __future__ import annotations
+
+import argparse, hashlib, json, re
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
+
+import hwpdown
+from hwpdown.ir import Table, TextBox
+from hwpdown.render.markdown import RenderOptions, _Renderer
+from hwpdown.render.tables import to_html
+
+from .align import hwp_blocks
+from .bench import is_layout
+from .collect import ALLOWED
+
+PAGE_NO = re.compile(r"^[\d\s\-–—]+$")  # 쪽 번호 글상자("- 1 -", "2 - 1")는 화면과 달라 쓰지 않는다
+SPLITS = {**{k: "train" for k in range(8)}, 8: "val", 9: "test"}
+
+
+def split_of(doc_id: str) -> str:
+    return SPLITS[int(hashlib.sha1(doc_id.encode()).hexdigest(), 16) % 10]
+
+
+FIG_MIN = 0.01  # 쪽 넓이 대비 이 비율보다 작은 이미지(글머리 아이콘 등)는 그림으로 보지 않는다
+FIGURE = "<figure></figure>"
+
+
+def page_figures(page) -> tuple[list[list[float]], float]:
+    """쪽의 그림 상자 [l, b, r, t](PDF 좌표)와 그림이 덮는 넓이 비율. 다른 그림 안에 든 그림은 뺀다."""
+    W, H = page.get_size()
+    boxes = []
+    for o in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE], max_depth=4):
+        l, b, r, t = o.get_bounds()
+        l, b, r, t = max(l, 0), max(b, 0), min(r, W), min(t, H)
+        if r > l and t > b and (r - l) * (t - b) / (W * H) >= FIG_MIN:
+            boxes.append([l, b, r, t])
+    inside = lambda a, o: a is not o and a[0] >= o[0] - 1 and a[1] >= o[1] - 1 and a[2] <= o[2] + 1 and a[3] <= o[3] + 1
+    boxes = [a for a in boxes if not any(inside(a, o) for o in boxes)]
+    boxes.sort(key=lambda a: (-a[3], a[0]))
+    area = sum((r - l) * (t - b) for l, b, r, t in boxes) / (W * H)
+    return boxes, round(min(area, 1.0), 4)
+
+
+def place_figures(blocks: list[list[float]], figs: list[list[float]]) -> list[int]:
+    """그림마다 '이 블록 번호 앞에 둔다'는 위치(0..len(blocks)). blocks 는 읽기 순서대로의 상자."""
+    pos = []
+    for l, b, r, t in figs:
+        cx, cy = (l + r) / 2, (b + t) / 2
+        host = next((i for i, (bl, bb, br, bt) in enumerate(blocks) if bl <= cx <= br and bb <= cy <= bt), None)
+        if host is not None:
+            pos.append(host + 1)
+        else:
+            pos.append(next((i for i, bx in enumerate(blocks) if bx[3] < t), len(blocks)))
+    return pos
+
+
+def block_markdown(doc) -> list[str]:
+    """최상위 블록마다 학습 정답 Markdown 조각. hwp_blocks 와 같은 순서·개수."""
+    r = _Renderer(doc, RenderOptions(legend=False, table_mode="html", section_marker=False))
+    out: list[str] = []
+    for sec in doc.sections:
+        for b in sec.blocks:
+            if isinstance(b, Table):
+                cells = [{"text": r.cell_text(c, False).strip()} for c in b.cells]
+                el = {"rows": b.rows, "cols": b.cols, "cells": cells}
+                if is_layout(el):
+                    rows: dict[int, list[str]] = {}
+                    for c in sorted(b.cells, key=lambda c: (c.row, c.col)):
+                        t = " ".join(r.cell_text(c, False).replace("<br>", " ").split())
+                        if t:
+                            rows.setdefault(c.row, []).append(t)
+                    out.append("\n".join(" ".join(v) for _, v in sorted(rows.items())))
+                else:
+                    out.append(to_html(b, lambda c: r.cell_text(c, True)))
+            elif isinstance(b, TextBox):
+                out.append("\n\n".join(t for t in (r.paragraph(x) for x in b.blocks if not isinstance(x, (Table, TextBox))) if t))
+            else:
+                out.append(r.paragraph(b))
+    r.defs.clear()  # 각주 정의는 문서 끝에 모이므로 쪽 정답에서는 뺀다(본문 [^n] 표시는 남는다)
+    return out
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--raw", default="data/raw")
+    ap.add_argument("--out", default="data/ds")
+    ap.add_argument("--scale", type=float, default=2.0)
+    a = ap.parse_args()
+    raw, out = Path(a.raw), Path(a.out)
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    purity = json.load(open(raw.parent / "purity.json"))
+    sim = {(d, i): s for d, i, _t, _l, _p, s in purity}
+    summary = {d["doc"]: d for d in json.load(open(raw / "summary.json"))["docs"] if "error" not in d}
+    files = {s: open(out / f"{s}.jsonl", "w") for s in ("train", "val", "test")}
+    stats = {s: {"docs": 0, "pages": 0, "data_tables": 0, "layout_boxes": 0, "figures": 0} for s in files}
+    for d in sorted(p for p in raw.iterdir() if (p / "align.json").exists()):
+        if summary.get(d.name, {}).get("block_cov") != 1.0:
+            continue
+        lic = json.loads((d / "meta.json").read_text()).get("license")
+        if lic not in ALLOWED:
+            continue  # 공공누리 0·1유형이 아니면 쓰지 않는다
+        sp = split_of(d.name)
+        al = json.load(open(d / "align.json"))["blocks"]
+        doc = hwpdown.read(str(d / "doc.hwpx"))
+        blocks, mds = hwp_blocks(d / "doc.hwpx"), block_markdown(doc)
+        if len(blocks) != len(mds):
+            continue  # 순서 대응이 깨지면 쓰지 않는다
+        by_page: dict[int, list] = {}
+        for r in al:
+            if r.get("skip") or not r.get("matched"):
+                continue
+            for p in r["bbox"]:
+                by_page.setdefault(int(p), []).append(r)
+        pdf, used = pdfium.PdfDocument(str(d / "doc.pdf")), 0
+        for p, rs in sorted(by_page.items()):
+            if any(len(r["pages"]) != 1 or sim.get((d.name, r["idx"]), 0) < 0.9 for r in rs):
+                continue
+            items = []  # (상자, 채점 요소, 학습 정답 조각)
+            for r in rs:
+                b = blocks[r["idx"]]
+                if b["type"] != "table" and PAGE_NO.match(mds[r["idx"]] or "-"):
+                    continue
+                if b["type"] == "table":
+                    el = {"type": "table", "rows": b["rows"], "cols": b["cols"], "cells": b["cells"]}
+                    el["layout"] = is_layout(el)
+                    stats[sp]["layout_boxes" if el["layout"] else "data_tables"] += 1
+                else:
+                    el = {"type": "para", "text": b["text"]}
+                items.append((r["bbox"][str(p)], el, mds[r["idx"]]))
+            figs, area = page_figures(pdf[p])
+            for k, at in sorted(zip(range(len(figs)), place_figures([x[0] for x in items], figs)),
+                                key=lambda x: (x[1], x[0]), reverse=True):
+                items.insert(at, (figs[k], {"type": "figure", "bbox": [round(v, 1) for v in figs[k]]}, FIGURE))
+            stats[sp]["figures"] += len(figs)
+            pid = f"{d.name}_p{p + 1}"
+            img = out / "img" / f"{pid}.png"
+            if not img.exists():
+                pdf[p].render(scale=a.scale).to_pil().convert("RGB").save(img)
+            files[sp].write(json.dumps({"id": pid, "doc": d.name, "page": p + 1, "split": sp,
+                                        "image": f"img/{pid}.png", "image_area": area,
+                                        "target_md": "\n\n".join(m for _, _, m in items if m),
+                                        "elements": [e for _, e, _ in items]}, ensure_ascii=False) + "\n")
+            stats[sp]["pages"] += 1; used += 1
+        pdf.close()
+        if used:
+            stats[sp]["docs"] += 1
+    for f in files.values():
+        f.close()
+    (out / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=1))
+    print(json.dumps(stats, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
