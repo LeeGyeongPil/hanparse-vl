@@ -59,10 +59,19 @@ uv sync
 uv run python -m hanparse_vl.collect --manifest data/manifest.jsonl   # download the same documents (not stored in this repo)
 uv run python -m hanparse_vl.align --viz 3                            # align HWPX blocks to PDF positions and measure precision
 uv run python -m hanparse_vl.dataset                                   # page dataset, fixed document-level split 8:1:1
-uv run python -m hanparse_vl.bench build-gt --ds data/ds --split test
+uv run python -m hanparse_vl.bench build-gt --split test               # full test split (milestones)
+uv run python -m hanparse_vl.bench build-gt --split val --dev 60       # fixed 60-page dev sample from val (iterations)
 ollama pull qwen3.5:4b-q8_0
-uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0
-uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
+uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0 --set dev
+uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0 --set dev
+# LoRA on Apple Silicon (MLX)
+uv sync --extra mlx
+uv run python -m hanparse_vl.sft --out data/sft
+uv run --extra mlx python -m mlx_vlm.train --model mlx-community/Qwen3.5-4B-4bit --data data/sft \
+  --train-type lora --lora-rank 8 --lora-alpha 16 --learning-rate 1e-4 --batch-size 1 --iters 30 \
+  --grad-checkpoint --max-seq-length 6144 --train-on-completions --output-path runs/lora
+uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4B-4bit --adapter runs/lora --tag lora --set dev
+uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
 ## Data and licence

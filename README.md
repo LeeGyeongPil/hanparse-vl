@@ -69,11 +69,23 @@ uv run python -m hanparse_vl.align --viz 3
 # 3) 쪽 단위 데이터셋 만들기(문서 단위 학습 8 : 검증 1 : 평가 1 고정 분할, 학습 정답 Markdown+HTML 표)
 uv run python -m hanparse_vl.dataset
 
-# 4) 평가 분할로 모델 실행(Ollama) → 채점
-uv run python -m hanparse_vl.bench build-gt --ds data/ds --split test
+# 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
+uv run python -m hanparse_vl.bench build-gt --split test
+uv run python -m hanparse_vl.bench build-gt --split val --dev 60
+
+# 5) 원본 모델 기준선(Ollama) → 채점
 ollama pull qwen3.5:4b-q8_0
-uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0
-uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
+uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0 --set dev
+uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0 --set dev
+
+# 6) Apple Silicon 에서 LoRA 학습(MLX) → 실행 → 채점
+uv sync --extra mlx
+uv run python -m hanparse_vl.sft --out data/sft
+uv run --extra mlx python -m mlx_vlm.train --model mlx-community/Qwen3.5-4B-4bit --data data/sft \
+  --train-type lora --lora-rank 8 --lora-alpha 16 --learning-rate 1e-4 --batch-size 1 --iters 30 \
+  --grad-checkpoint --max-seq-length 6144 --train-on-completions --output-path runs/lora
+uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4B-4bit --adapter runs/lora --tag lora --set dev
+uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
 `--viz` 를 주면 `data/raw/<문서>/viz_p1.png` 에 정렬 상자가 그려집니다.
@@ -85,7 +97,9 @@ uv run python -m hanparse_vl.bench score --model qwen3.5:4b-q8_0
 | `hanparse_vl/collect.py` | 정책브리핑 보도자료에서 같은 이름의 HWPX+PDF 첨부 쌍 수집(요청 간 1초) |
 | `hanparse_vl/align.py` | HWPX 블록(문단·표 칸)을 PDF 글자 좌표에 정렬. 유일 앵커 + 기대 위치 최근접, 정밀도 측정 |
 | `hanparse_vl/dataset.py` | 깨끗한 쪽만 골라 쪽 이미지 + 학습 정답(`target_md`) + 채점 정답 생성, 문서 단위 고정 분할 |
-| `hanparse_vl/bench.py` | 쪽 정답 생성, Ollama 실행, 채점(글자 1−CER, 표 TEDS, 읽기 순서 Kendall τ) |
+| `hanparse_vl/bench.py` | 평가 세트(전체·층화 dev 표본) 생성, Ollama 실행, 채점(글자 1−CER, 표 TEDS, 읽기 순서 Kendall τ, 그림 블록 수) |
+| `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
+| `hanparse_vl/mlx_run.py` | MLX 로 모델(+LoRA 어댑터)을 평가 쪽마다 실행해 채점용 예측 파일 생성 |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
 | `research/` | 연구 일지·실험 기록·관련 연구 정리 |
 

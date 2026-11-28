@@ -1,24 +1,22 @@
-"""원본 모델 기준선 측정 (D-003).
+"""평가 세트 만들기·Ollama 실행·채점 (D-003, D-009).
 
-  uv run python -m hanparse_vl.bench build-gt [--n 50]        정렬 결과에서 '깨끗한 쪽'을 골라 쪽 이미지 + 쪽 정답(gt.json)을 만든다
-  uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8  Ollama 로 쪽마다 변환 결과(pred/<model>/<page>.md)를 만든다(이어하기)
-  uv run python -m hanparse_vl.bench score --model ...          글자 1-CER, 표 TEDS, 읽기 순서(Kendall τ)를 잰다
+  uv run python -m hanparse_vl.bench build-gt --ds data/ds [--split test]          평가 분할 전체 → gt.json
+  uv run python -m hanparse_vl.bench build-gt --ds data/ds --split val --dev 60    고정 dev 표본(표·그림·글 각 20쪽) → gt_dev.json
+  uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0 [--set dev]       Ollama 로 쪽마다 pred/<model>/<page>.md (이어하기)
+  uv run python -m hanparse_vl.bench score --model ... [--set dev]                 글자 1-CER, 표 TEDS, 읽기 순서(Kendall τ)
 
-깨끗한 쪽: 문서 블록 배정 100%, 그 쪽에 놓인 블록이 모두 한 쪽 안에 있고 정밀도(상자 안 글자 유사도) 0.9 이상.
+평가 쪽은 dataset.py 가 고른 '깨끗한 쪽'이다(문서 블록 배정 100%, 블록이 한 쪽 안, 정렬 정밀도 0.9 이상).
 """
 from __future__ import annotations
 
-import argparse, base64, html as htmllib, json, re, time, urllib.error, urllib.request
+import argparse, base64, hashlib, html as htmllib, json, re, time, urllib.error, urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-import pypdfium2 as pdfium
 from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein
 
-from .align import hwp_blocks, pdf_stream
 
-RAW = Path("data/raw")
 BL = Path("data/bench")
 WS = re.compile(r"\s+")
 
@@ -44,63 +42,42 @@ def is_layout(e: dict) -> bool:
     return e["rows"] * e["cols"] == 1 or e["rows"] == 1 or nonempty <= 4
 
 
-def build_gt_from_ds(ds: Path, split: str) -> None:
-    """데이터셋 분할(기본 test)을 그대로 평가 쪽 세트로 쓴다."""
+def gt_file(name: str) -> Path:
+    """평가 세트 파일. test(전체 평가 분할)는 gt.json, 그 밖(dev 등)은 gt_<이름>.json."""
+    return BL / ("gt.json" if name == "test" else f"gt_{name}.json")
+
+
+def page_kind(r: dict) -> str:
+    """dev 표본 층: 데이터 표가 있는 쪽 / 그림이 2% 이상인 쪽 / 글 쪽."""
+    if any(e["type"] == "table" and not e.get("layout") for e in r["elements"]):
+        return "table"
+    return "figure" if r.get("image_area", 0) >= 0.02 else "text"
+
+
+def build_gt_from_ds(ds: Path, split: str, dev: int = 0, name: str = "") -> None:
+    """데이터셋 분할을 평가 세트로 쓴다. dev>0 이면 세 층(표·그림·글)에서 같은 수씩, 문서를 돌아가며 고른
+    고정 표본만 쓴다(반복 실험용; 쪽 id 해시 순서라 다시 만들어도 같다)."""
     BL.mkdir(parents=True, exist_ok=True)
     rows = [json.loads(l) for l in open(ds / f"{split}.jsonl")]
+    if dev:
+        rows.sort(key=lambda r: hashlib.sha1(r["id"].encode()).hexdigest())
+        chosen = []
+        for kind in ("table", "figure", "text"):
+            pool, docs, k = [r for r in rows if page_kind(r) == kind], set(), dev // 3
+            for r in pool + pool:  # 첫 바퀴는 문서당 1쪽, 모자라면 둘째 바퀴에서 채운다
+                if len([c for c in chosen if page_kind(c) == kind]) >= k:
+                    break
+                if r in chosen or (r["doc"] in docs and len(docs) < len({x["doc"] for x in pool})):
+                    continue
+                chosen.append(r); docs.add(r["doc"])
+        rows = chosen
     gt = [{"id": r["id"], "doc": r["doc"], "page": r["page"], "image": str((ds / r["image"]).resolve()),
-           "image_area": r.get("image_area", 0.0), "elements": r["elements"]} for r in rows]
-    json.dump(gt, open(BL / "gt.json", "w"), ensure_ascii=False, indent=1)
-    print(f"{split}: pages {len(gt)} from {len({g['doc'] for g in gt})} docs, data tables "
-          f"{sum(e['type'] == 'table' and not e.get('layout') for g in gt for e in g['elements'])}")
-
-
-def build_gt(n: int) -> None:
-    purity = json.load(open(RAW.parent / "purity.json"))
-    sim = {(d, i): s for d, i, _t, _l, _p, s in purity}
-    BL.mkdir(parents=True, exist_ok=True); (BL / "img").mkdir(exist_ok=True)
-    pages = []
-    summary = {d["doc"]: d for d in json.load(open(RAW / "summary.json"))["docs"]}
-    for d in sorted(p for p in RAW.iterdir() if (p / "align.json").exists()):
-        if summary[d.name].get("block_cov") != 1.0:
-            continue
-        al = json.load(open(d / "align.json"))["blocks"]
-        blocks = hwp_blocks(d / "doc.hwpx")
-        by_page: dict[int, list] = {}
-        for r in al:
-            if r.get("skip") or not r.get("matched"):
-                continue
-            for p in r["bbox"]:
-                by_page.setdefault(int(p), []).append(r)
-        for p, rs in sorted(by_page.items()):
-            if any(len(r["pages"]) != 1 or sim.get((d.name, r["idx"]), 0) < 0.9 for r in rs):
-                continue
-            els = []
-            for r in rs:  # HWP 순서 = 정답 읽기 순서
-                b = blocks[r["idx"]]
-                if b["type"] == "table":
-                    el = {"type": "table", "rows": b["rows"], "cols": b["cols"], "cells": b["cells"]}
-                    el["layout"] = is_layout(el)
-                    els.append(el)
-                else:
-                    els.append({"type": "para", "text": b["text"]})
-            pid = f"{d.name}_p{p + 1}"
-            pdf = pdfium.PdfDocument(str(d / "doc.pdf"))
-            pdf[p].render(scale=2).to_pil().convert("RGB").save(BL / "img" / f"{pid}.png")
-            pdf.close()
-            pages.append({"id": pid, "doc": d.name, "page": p + 1, "elements": els})
-    # 문서 하나에 몰리지 않게 문서별로 돌아가며 n 쪽을 고른다
-    by_doc: dict[str, list] = {}
-    for pg in pages:
-        by_doc.setdefault(pg["doc"], []).append(pg)
-    chosen, k = [], 0
-    while len(chosen) < n and any(by_doc.values()):
-        for doc in list(by_doc):
-            if by_doc[doc] and len(chosen) < n:
-                chosen.append(by_doc[doc].pop(0))
-    json.dump(chosen, open(BL / "gt.json", "w"), ensure_ascii=False, indent=1)
-    print(f"clean pages {len(pages)}, chosen {len(chosen)} from {len({c['doc'] for c in chosen})} docs, "
-          f"tables {sum(e['type'] == 'table' for c in chosen for e in c['elements'])}")
+           "image_area": r.get("image_area", 0.0), "kind": page_kind(r), "elements": r["elements"]} for r in rows]
+    name = name or ("dev" if dev else split)
+    json.dump(gt, open(gt_file(name), "w"), ensure_ascii=False, indent=1)
+    print(f"{name} ({split}): pages {len(gt)} from {len({g['doc'] for g in gt})} docs, data tables "
+          f"{sum(e['type'] == 'table' and not e.get('layout') for g in gt for e in g['elements'])}, "
+          f"kinds {dict((k, sum(g['kind'] == k for g in gt)) for k in ('table', 'figure', 'text'))}")
 
 
 # ---------------- 실행 ----------------
@@ -108,8 +85,8 @@ def pred_dir(model: str, tag: str = "") -> Path:
     return BL / "pred" / (model.replace(":", "_") + (f"__{tag}" if tag else ""))
 
 
-def run(model: str, host: str, think: bool, tag: str = "") -> None:
-    gt = json.load(open(BL / "gt.json"))
+def run(model: str, host: str, think: bool, tag: str = "", gset: str = "test") -> None:
+    gt = json.load(open(gt_file(gset)))
     out = pred_dir(model, tag); out.mkdir(parents=True, exist_ok=True)
     stats = []
     for pg in gt:
@@ -251,8 +228,8 @@ def gt_rows(e) -> list:
     return [r for r in rows if r]
 
 
-def score(model: str, tag: str = "") -> None:
-    gt = json.load(open(BL / "gt.json"))
+def score(model: str, tag: str = "", gset: str = "test") -> None:
+    gt = json.load(open(gt_file(gset)))
     pdir = pred_dir(model, tag)
     per = []
     for pg in gt:
@@ -299,26 +276,27 @@ def score(model: str, tag: str = "") -> None:
            "text_pages": sum(p["image_area"] < 0.02 for p in per),
            "text_1mCER_text_pages": mean([p["text"] for p in per if p["image_area"] < 0.02]),
            "figures": sum(p["figures"] for p in per), "pred_figures": sum(p["pred_figures"] for p in per)}
-    json.dump({"agg": agg, "pages": per}, open(pdir / "_score.json", "w"), ensure_ascii=False, indent=1)
+    json.dump({"agg": agg, "pages": per}, open(pdir / ("_score.json" if gset == "test" else f"_score_{gset}.json"), "w"), ensure_ascii=False, indent=1)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    b = sp.add_parser("build-gt"); b.add_argument("--n", type=int, default=50)
-    b.add_argument("--ds", help="데이터셋 폴더(dataset.py 출력). 주면 그 분할을 평가 세트로 쓴다")
+    b = sp.add_parser("build-gt")
+    b.add_argument("--ds", default="data/ds", help="데이터셋 폴더(dataset.py 출력)")
     b.add_argument("--split", default="test")
+    b.add_argument("--dev", type=int, default=0, help="0 이 아니면 이 쪽 수의 층화 고정 표본만(이름 dev)")
     r = sp.add_parser("run"); r.add_argument("--model", required=True); r.add_argument("--host", default="http://localhost:11434")
     r.add_argument("--think", action="store_true")
     s = sp.add_parser("score"); s.add_argument("--model", required=True)
     for x in (r, s):
-        x.add_argument("--tag", default="", help="같은 모델의 다른 실행(프롬프트 등)을 pred/<model>__<tag> 에 따로 둔다")
+        x.add_argument("--tag", default="", help="같은 모델의 다른 실행(프롬프트·어댑터 등)을 pred/<model>__<tag> 에 따로 둔다")
+        x.add_argument("--set", default="test", help="평가 세트: test(gt.json) 또는 dev(gt_dev.json)")
     a = ap.parse_args()
-    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split) if a.ds else build_gt(a.n)
-    elif a.cmd == "run": run(a.model, a.host, a.think, a.tag)
-    else: score(a.model, a.tag)
-
+    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split, a.dev)
+    elif a.cmd == "run": run(a.model, a.host, a.think, a.tag, a.set)
+    else: score(a.model, a.tag, a.set)
 
 if __name__ == "__main__":
     main()
