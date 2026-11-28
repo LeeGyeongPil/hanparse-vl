@@ -13,6 +13,10 @@ dependencies = [
   "hwpdown @ git+https://github.com/LeeGyeongPil/hwpdown",
 ]
 
+[project.optional-dependencies]
+# Apple Silicon 에서 학습·실행(MLX). 다른 플랫폼에서는 설치되지 않는다
+mlx = ["mlx-vlm==0.8.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
