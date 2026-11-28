@@ -37,21 +37,21 @@
 ## 지금까지의 결과
 
 <!-- RESULTS:START -->
-![원본 Qwen3.5-4B 기준선: 글자 0.878, 표 TEDS 전체 0.162, 실제 데이터 표 0.502](docs/images/baseline.ko.png)
+![dev 60쪽: 원본 4비트 글자 0.70·표 0.47, LoRA 30스텝 글자 0.81·표 0.53](docs/images/results.ko.png)
 
-*그림 1. 학습 전 원본 모델의 점수. 점선은 목표 0.95.*
+*그림 1. 고정 dev 60쪽(표·그림·글 쪽 각 20) 점수. 점선은 목표 0.95.*
 
 | 단계 | 내용 | 결과 |
 |---|---|---|
-| 데이터 파일럿 | 공공 보도자료 HWPX+PDF 49쌍 정렬 | 블록 배정 99.5%, 정밀도(상자 안 글자 일치) 문단 95.8%·표 90.3% |
-| 원본 기준선 | Qwen3.5-4B(Q8, 학습 전), 깨끗한 쪽 50장 | 글자 1−CER **0.878**, 표 TEDS **0.162** (실제 데이터 표만 보면 0.502), 쪽당 42초(M3 16GB) |
+| 데이터 | 공공누리 0·1유형 보도자료 1,300건(HWPX+PDF) 정렬 | 블록 배정 99.7%, 정밀도 문단 97.9%·표 91.7% → 학습 2,415 / 검증 329 / 평가 309쪽 |
+| 원본 기준선 | Qwen3.5-4B 4비트(MLX), dev 60쪽 | 글자 0.697, 표 TEDS 0.472, 쪽당 44초 |
+| LoRA 30스텝 | 노트북(M3 16GB)에서 rank 8, 29분 학습 | 글자 **0.807**, 글 쪽만 **0.944**, 표 TEDS **0.532**, 쪽당 29초 |
 
-기준선에서 원본 모델의 약점이 드러났습니다.
-- 표를 지시와 달리 Markdown으로 내서 병합 칸 구조가 사라집니다.
-- 반복 루프에 빠지는 쪽이 있습니다.
-- 사람 이름을 잘못 읽는 오류가 있습니다.
+30스텝만으로 반복 루프가 사라지고 표를 HTML로 내기 시작했습니다. 아직 부족한 점은 다음과 같습니다.
+- 데이터 표 22개 중 6개는 표가 아니라 글로 풀어 씁니다.
+- 이미지 속 글자(일정표·포스터)를 읽어도 그림 블록에 넣지 않습니다. 그래서 이미지 속 글자도 정답에 넣었습니다(OCR 가짜 정답, D-010).
 
-다음 단계는 정답 규칙 정비입니다. 표로 그린 레이아웃 상자와 실제 표를 구분합니다. 자세한 내용은 [research/experiments.md](research/experiments.md)에 있습니다.
+지금은 그림 글자가 든 전체 학습 데이터로 300스텝 학습을 돌리고 있습니다(D-011). 자세한 내용은 [research/experiments.md](research/experiments.md)에 있습니다.
 <!-- RESULTS:END -->
 
 ## 따라 하기
@@ -68,6 +68,10 @@ uv run python -m hanparse_vl.align --viz 3
 
 # 3) 쪽 단위 데이터셋 만들기(문서 단위 학습 8 : 검증 1 : 평가 1 고정 분할, 학습 정답 Markdown+HTML 표)
 uv run python -m hanparse_vl.dataset
+
+# 3-1) (macOS) 그림 속 글자 가짜 정답 넣기
+uv sync --extra ocr
+uv run --extra ocr python -m hanparse_vl.figtext
 
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test
@@ -98,6 +102,7 @@ uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 | `hanparse_vl/align.py` | HWPX 블록(문단·표 칸)을 PDF 글자 좌표에 정렬. 유일 앵커 + 기대 위치 최근접, 정밀도 측정 |
 | `hanparse_vl/dataset.py` | 깨끗한 쪽만 골라 쪽 이미지 + 학습 정답(`target_md`) + 채점 정답 생성, 문서 단위 고정 분할 |
 | `hanparse_vl/bench.py` | 평가 세트(전체·층화 dev 표본) 생성, Ollama 실행, 채점(글자 1−CER, 표 TEDS, 읽기 순서 Kendall τ, 그림 블록 수) |
+| `hanparse_vl/figtext.py` | 그림 영역을 원본 해상도로 다시 그려 macOS 내장 OCR 로 읽고, 글자 위주 그림만 그림 블록 안 가짜 정답으로 넣기 |
 | `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
 | `hanparse_vl/mlx_run.py` | MLX 로 모델(+LoRA 어댑터)을 평가 쪽마다 실행해 채점용 예측 파일 생성 |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |

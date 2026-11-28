@@ -34,22 +34,21 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 
 ## Results so far
 
-![Base Qwen3.5-4B baseline: text 0.878, table TEDS 0.162 overall, 0.502 on real data tables](docs/images/baseline.en.png)
+![60-page dev set: base 4-bit text 0.70, tables 0.47; LoRA 30 steps text 0.81, tables 0.53](docs/images/results.en.png)
 
-*Figure 1. Scores of the base model before training. The dashed line is the 0.95 target.*
+*Figure 1. Scores on the fixed 60-page dev set (20 table, 20 figure and 20 text pages). The dashed line is the 0.95 target.*
 
 | Step | What | Result |
 |---|---|---|
-| Data pilot | Aligned 49 HWPX+PDF pairs of government press releases | 99.5% of blocks placed; precision (text inside the box matches): paragraphs 95.8%, tables 90.3% |
-| Baseline | Qwen3.5-4B (Q8, before any training) on 50 clean pages | text 1−CER **0.878**; table TEDS **0.162** (**0.502** on real data tables only); 42 s/page on an M3 with 16 GB |
+| Data | Aligned 1,300 KOGL Type 0/1 press releases (HWPX+PDF) | 99.7% of blocks placed; precision: paragraphs 97.9%, tables 91.7% → 2,415 train / 329 val / 309 test pages |
+| Baseline | Qwen3.5-4B 4-bit (MLX), dev 60 pages | text 0.697, table TEDS 0.472, 44 s/page |
+| LoRA, 30 steps | rank 8 on a laptop (M3, 16 GB), 29 min | text **0.807**, text-only pages **0.944**, table TEDS **0.532**, 29 s/page |
 
-What the baseline shows:
-- The base model often writes tables as Markdown despite the instruction, which loses merged cells.
-- Some pages fall into repetition loops.
-- It misreads some personal names.
-- 82% of the "tables" in the labels are layout boxes drawn with the HWP table tool. The next step separates these layout boxes from real tables.
+Thirty steps were enough to stop repetition loops and get tables written as HTML. Still missing:
+- 6 of the 22 data tables are written out as plain text instead of tables.
+- Text inside images (schedules, posters) is read but not placed inside figure blocks. The labels now include OCR text for those images as pseudo-labels (D-010).
 
-Details: [research/experiments.md](research/experiments.md).
+A 300-step run on the full training set, including figure text, is in progress (D-011). Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
@@ -59,6 +58,7 @@ uv sync
 uv run python -m hanparse_vl.collect --manifest data/manifest.jsonl   # download the same documents (not stored in this repo)
 uv run python -m hanparse_vl.align --viz 3                            # align HWPX blocks to PDF positions and measure precision
 uv run python -m hanparse_vl.dataset                                   # page dataset, fixed document-level split 8:1:1
+uv run --extra ocr python -m hanparse_vl.figtext                       # macOS: OCR text inside figures as pseudo-labels (uv sync --extra ocr)
 uv run python -m hanparse_vl.bench build-gt --split test               # full test split (milestones)
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60       # fixed 60-page dev sample from val (iterations)
 ollama pull qwen3.5:4b-q8_0
