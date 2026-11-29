@@ -1,8 +1,8 @@
 """README 결과 그림: dev 세트 채점 결과(_score_dev.json)를 모델별 막대로 그린다.
 
-  uv run --with matplotlib python research/plot_results.py mlx__base4=원본:Base mlx__feas1=LoRA30:LoRA-30 ...
+  uv run --with matplotlib python research/plot_results.py [--set=dev_vt] mlx__base4=원본:Base mlx__feas1=LoRA30:LoRA-30 ...
 
-인자는 `<pred 폴더>=<한국어 이름>:<영어 이름>`. docs/images/results.{ko,en}.png 를 쓴다.
+인자는 `<pred 폴더>=<한국어 이름>:<영어 이름>`. --set 은 채점 세트(기본 dev, _score_<세트>.json). docs/images/results.{ko,en}.png 를 쓴다.
 """
 from __future__ import annotations
 
@@ -31,11 +31,14 @@ def korean_font() -> str:
 
 
 def main() -> None:
-    runs = []
+    runs, gset = [], "dev"
     for arg in sys.argv[1:]:
+        if arg.startswith("--set="):
+            gset = arg.split("=", 1)[1]
+            continue
         d, names = arg.split("=", 1)
         ko, en = names.split(":", 1)
-        runs.append((json.load(open(PRED / d / "_score_dev.json"))["agg"], ko, en))
+        runs.append((json.load(open(PRED / d / f"_score_{gset}.json"))["agg"], ko, en))
     plt.rcParams.update({"font.family": korean_font(), "axes.unicode_minus": False})
     for lang in ("ko", "en"):
         fig, ax = plt.subplots(figsize=(9, 4.2), dpi=150)
@@ -57,7 +60,9 @@ def main() -> None:
             ax.spines[s].set_visible(False)
         ax.spines["bottom"].set_color("#999999")
         ax.tick_params(axis="y", labelsize=8, colors="#666666", length=0)
-        ax.set_title("dev 60쪽 점수" if lang == "ko" else "Scores on the 60-page dev set", fontsize=11,
+        ax.set_title(("dev 60쪽 점수" if lang == "ko" else "Scores on the 60-page dev set")
+                     + ("(표 정답: 보이는 테두리 기준)" if lang == "ko" and gset == "dev_vt" else
+                        " (table labels follow drawn borders)" if gset == "dev_vt" else ""), fontsize=11,
                      loc="left", color="#191919")
         ax.legend(frameon=False, fontsize=8, loc="upper left", bbox_to_anchor=(0, -0.1), ncol=n)
         fig.patch.set_facecolor("#ffffff")

@@ -34,23 +34,23 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 
 ## Results so far
 
-![60-page dev set: base text 0.70, tables 0.47; LoRA 30 steps 0.81, 0.53; LoRA 300 steps 0.91, 0.79](docs/images/results.en.png)
+![60-page dev set with table labels from drawn borders: base text 0.70, tables 0.45; LoRA 300 steps 0.90, 0.71; mixed 600 steps 0.88, 0.85](docs/images/results.en.png)
 
-*Figure 1. Scores on the fixed 60-page dev set (20 table, 20 figure and 20 text pages). The dashed line is the 0.95 target.*
+*Figure 1. Scores on the fixed 60-page dev set (20 table, 20 figure and 20 text pages). Table labels follow the borders drawn in the PDF (D-018). The dashed line is the 0.95 target.*
 
 | Step | What | Result |
 |---|---|---|
 | Data | Aligned 1,300 KOGL Type 0/1 press releases (HWPX+PDF) | 99.7% of blocks placed; precision: paragraphs 97.9%, tables 91.7% → 2,415 train / 329 val / 309 test pages |
-| Baseline | Qwen3.5-4B 4-bit (MLX), dev 60 pages | text 0.697, table TEDS 0.472, 44 s/page |
-| LoRA, 30 steps | rank 8 on a laptop (M3, 16 GB), 29 min | text 0.807, text-only pages 0.944, table TEDS 0.532 |
-| LoRA, 300 steps | same setup, about 6 hours, figure-text labels included | text **0.912**, text-only pages **0.962**, table TEDS **0.786** (20 of 22 tables written as tables), figure text 0.37 |
+| Baseline | Qwen3.5-4B 4-bit (MLX), dev 60 pages | text 0.697, table TEDS 0.454, 44 s/page |
+| LoRA, 300 steps | rank 8 on a laptop (M3, 16 GB), about 6 hours, figure-text labels included | text 0.905, text-only pages 0.951, table TEDS 0.708, figure text 0.37 |
+| + mixed, 600 steps | resumed on 6,086 pages mixing press releases, charts, synthetic handwriting and two-column assembly minutes, about 12 hours | text-only pages **0.957**, table TEDS **0.852** (20 of 22 tables), minutes text **0.978** and reading order **0.982**, chart values 0.63 |
 
-Text and tables improved a lot at 300 steps. Still missing:
-- Text inside figures (0.37) is the weakest part. Where short lines follow each other the model sometimes repeats a block of lines, so generation now stops when it detects such a loop.
-- Contact tables are labeled with two different structures that look the same on the page, because the source HWP files use invisible borders.
-- The 100- and 200-step checkpoints scored lower than 300 steps (unstable midway).
+Tables and two-column pages improved a lot at 600 mixed steps. Still missing:
+- Text inside figures dropped to 0.25. The model now writes a schedule embedded as an image as a `<table>` and card-news text as body text, so it disagrees with the labels about where a figure ends. It still reads the text: the score over all text including figures is unchanged (0.83).
+- Chart values (0.63) were held back by two chart-generation bugs: line charts had no category names on the axis, and one font drew no text at some sizes. Both are fixed and charts are being re-scored.
+- Raising the learning rate again at the start of a resumed run made the midpoint (300 steps) unstable. The next run resumes at a lower learning rate.
 
-Now training 600 more steps from the 300-step adapter on 6,086 mixed pages: press releases, charts, synthetic handwriting and two-column assembly minutes (D-017). Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-013) resumes from 600 steps for another 600 at a lower learning rate, on data with the fixed charts, new figure-text labels and photo-style handwriting (D-022). Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
