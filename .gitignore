@@ -16,3 +16,5 @@ data/koocr
 data/koocr_exclude.txt
 data/raw_asm
 data/ds_asm
+data/fonts
+data/hw
