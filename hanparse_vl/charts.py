@@ -1,6 +1,7 @@
 """공공 통계 표로 한국어 차트를 그려 '차트 → 표' 학습·평가 데이터를 만든다 (D-012, D-012a).
 
   uv run --with matplotlib python -m hanparse_vl.charts [--ds data/ds] [--out data/charts] [--synth 1200]
+  uv run --with matplotlib python -m hanparse_vl.charts --eval-name chart2 --per-table 8 --eval-synth 60   (평가 세트만 크게)
 
 - 원천: dataset.py 쪽 데이터의 실제 데이터 표(HWPX, 공공누리 0·1유형 보도자료). 병합 칸을 펼쳐 격자로 만들고,
   머리 행(1~2줄)과 첫 열(범주) 아래가 모두 숫자인 열을 계열로 쓴다(뒤집은 표도 시도).
@@ -248,13 +249,60 @@ def jitter(spec: dict, rng: random.Random) -> dict:
 
 
 # ---------------- 만들기 ----------------
+def plain_glyphs(spec: dict) -> dict:
+    """몇몇 한글 글꼴에 없는 전각 물결(～)은 차트에서 빈 네모로 그려져 정답과 어긋나므로 반각(~)으로 바꾼다."""
+    fix = lambda t: t.replace("\uff5e", "~") if isinstance(t, str) else t
+    spec = dict(spec)
+    spec["cats"] = [fix(c) for c in spec["cats"]]
+    spec["series"] = [(fix(n), v) for n, v in spec["series"]]
+    for k in ("title", "corner"):
+        if k in spec:
+            spec[k] = fix(spec[k])
+    return spec
+
+
+def eval_set(ds: Path, out: Path, name: str, per_table: int, n_synth: int) -> None:
+    """평가 분할의 실제 표로 양식을 바꿔 가며 per_table 장씩 + 학습과 겹치지 않는 씨앗의 합성 차트 n_synth 장."""
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    jobs = []
+    for line in open(ds / "test.jsonl"):
+        r = json.loads(line)
+        for ti, e in enumerate(x for x in r["elements"] if x["type"] == "table" and not x.get("layout")):
+            d = chart_data(e)
+            d = same_scale(d, 4) if d else None
+            if d:
+                jobs += [(f"{name}_{r['id']}_t{ti}_c{k}", r["doc"], d) for k in range(per_table)]
+    jobs += [(f"{name}_synth_{i:05d}", "synth_eval", None) for i in range(n_synth)]
+    gt = []
+    for cid, doc, d in jobs:
+        rng = random.Random(int(hashlib.sha1(cid.encode()).hexdigest(), 16))
+        spec = synth_spec(rng) if d is None else dict(d)
+        if d is not None:
+            spec["title"] = rng.choice(["", d["corner"] if d["corner"] != "구분" else "", f"{d['series'][0][0]} 현황"])
+        spec = plain_glyphs(spec)
+        img = out / "img" / f"{cid}.png"
+        drawn = render(spec, img, rng)
+        el = {"type": "chart", "kind": drawn["kind"], "labels": drawn["labels"], "title": spec["title"],
+              "corner": spec["corner"], "cats": spec["cats"], "series": drawn["series"]}
+        gt.append({"id": cid, "doc": doc, "page": 1, "image": str(img.resolve()), "image_area": 1.0, "kind": "chart",
+                   "elements": [el]})
+    Path("data/bench").mkdir(parents=True, exist_ok=True)
+    json.dump(gt, open(f"data/bench/gt_{name}.json", "w"), ensure_ascii=False, indent=1)
+    kinds = {k: sum(g["elements"][0]["kind"] == k for g in gt) for k in ("bar", "barh", "group", "stack", "line", "pie")}
+    print(f"{name}: {len(gt)} charts ({len(jobs) - n_synth} from real test tables, {n_synth} synthetic), kinds {kinds}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ds", default="data/ds")
     ap.add_argument("--out", default="data/charts")
     ap.add_argument("--synth", type=int, default=1200, help="학습용 합성 차트 수")
     ap.add_argument("--per-table", type=int, default=3, help="실제 표 하나당 그릴 차트 수(학습은 값 흔들기 포함)")
+    ap.add_argument("--eval-name", default="", help="평가 세트만 따로 만든다(학습·검증 파일은 건드리지 않음): gt_<이름>.json")
+    ap.add_argument("--eval-synth", type=int, default=0, help="--eval-name 일 때 더할 합성 차트 수(학습과 다른 씨앗)")
     a = ap.parse_args()
+    if a.eval_name:
+        return eval_set(Path(a.ds), Path(a.out), a.eval_name, a.per_table, a.eval_synth)
     ds, out = Path(a.ds), Path(a.out)
     (out / "img").mkdir(parents=True, exist_ok=True)
     stats = {}
@@ -278,6 +326,7 @@ def main() -> None:
             else:
                 spec = jitter(d, rng) if split == "train" and k > 0 else dict(d)
                 spec["title"] = rng.choice(["", d["corner"] if d["corner"] != "구분" else "", f"{d['series'][0][0]} 현황"])
+            spec = plain_glyphs(spec)
             img = out / "img" / f"{cid}.png"
             drawn = render(spec, img, rng)
             ser = drawn["series"]
