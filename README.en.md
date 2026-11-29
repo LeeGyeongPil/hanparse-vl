@@ -64,7 +64,7 @@ uv run --extra ocr python -m hanparse_vl.figtext                       # macOS: 
 uv run --with matplotlib python -m hanparse_vl.charts                  # chart -> table data from statistics tables (+ data/bench/gt_chart.json)
 uv run python -m hanparse_vl.assembly --per-term 24                    # two-column assembly minutes (HWP+PDF, KOGL Type 1)
 uv run python -m hanparse_vl.align --raw data/raw_asm && uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check   # paragraphs crossing a page break keep only the visible part
-uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts   # synthetic handwritten letters from OFL fonts
+uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts   # synthetic handwritten letters from OFL fonts (half styled as phone photos; --out data/hw2)
 uv run python -m hanparse_vl.bench build-gt --split test               # full test split (milestones)
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60       # fixed 60-page dev sample from val (iterations)
 uv run python -m hanparse_vl.bench build-gt --ds data/ds_asm --split test --name asm --sample 39   # 39 two-column minutes pages

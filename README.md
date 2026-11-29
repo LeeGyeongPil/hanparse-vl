@@ -82,7 +82,7 @@ uv run --with matplotlib python -m hanparse_vl.charts
 uv run python -m hanparse_vl.assembly --per-term 24
 uv run python -m hanparse_vl.align --raw data/raw_asm
 uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check   # 쪽을 넘는 문단은 그 쪽에 보이는 부분만
-uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts
+uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts --out data/hw2   # 절반은 휴대폰 사진 모양
 
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test
