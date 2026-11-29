@@ -132,15 +132,62 @@ def decimals(vals: list[float]) -> int:
     return max((len(f"{abs(v):.6f}".rstrip("0").split(".")[1]) for v in vals), default=0)
 
 
+_USABLE: list[str] | None = None
+
+
+def usable_fonts() -> list[str]:
+    """FONTS 중 설치돼 있고, 차트에 쓰는 글자 크기(7~13pt)·해상도(110~150dpi) 모두에서 글자가 실제로 그려지는 글꼴.
+    AppleMyungjo 는 12~18px 근처에서 글꼴 안 비트맵이 비어 있어 글자 없는 차트가 나왔다(D-022)."""
+    global _USABLE
+    if _USABLE is None:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import numpy as np
+        from matplotlib import font_manager
+
+        have = {f.name for f in font_manager.fontManager.ttflist}
+        _USABLE = []
+        for name in (f for f in FONTS if f in have):
+            if all(_draws(plt, np, name, size, dpi) for dpi in (110, 130, 150) for size in range(7, 14)):
+                _USABLE.append(name)
+    return _USABLE
+
+
+_CMAPS: dict[str, set[int]] = {}
+
+
+def covers(name: str, text: str) -> bool:
+    """이 글꼴에 text 의 모든 글자(공백 제외)가 있는가. 없으면 빈 네모로 그려져 정답과 어긋난다(예: Pretendard 의 한자)."""
+    if name not in _CMAPS:
+        from matplotlib import font_manager
+        from matplotlib.ft2font import FT2Font
+
+        path = font_manager.findfont(font_manager.FontProperties(family=name), fallback_to_default=False)
+        _CMAPS[name] = set(FT2Font(path).get_charmap())
+    return all(ord(ch) in _CMAPS[name] for ch in text if not ch.isspace())
+
+
+def _draws(plt, np, name: str, size: int, dpi: int) -> bool:
+    """이 글꼴로 이 크기·해상도에 한글·숫자가 실제로 찍히는가."""
+    fig = plt.figure(figsize=(1, 0.4), dpi=dpi)
+    try:
+        fig.text(0.05, 0.2, "가1", fontsize=size, family=name)
+        fig.canvas.draw()
+        return bool((np.asarray(fig.canvas.buffer_rgba())[:, :, :3] < 160).any())
+    finally:
+        plt.close(fig)
+
+
 def render(spec: dict, path: Path, rng: random.Random) -> dict:
     """spec(cats, series, title, corner) 을 무작위 양식으로 그리고, 실제로 그린 내용(종류·값 표시 여부)을 돌려준다."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib import font_manager
 
-    have = {f.name for f in font_manager.fontManager.ttflist}
-    font = rng.choice([f for f in FONTS if f in have] or ["sans-serif"])
+    text = "".join([spec.get("title") or "", *map(str, spec["cats"]), *(str(n) for n, _ in spec["series"]), "0123456789,.-%"])
+    fonts = [f for f in usable_fonts() if covers(f, text)] or usable_fonts()
+    font = rng.choice(fonts or ["sans-serif"])
     plt.rcParams.update({"font.family": font, "axes.unicode_minus": False})
     cats, series = spec["cats"], spec["series"]
     pos = all(v > 0 for s in series for v in s[1])
@@ -171,6 +218,7 @@ def render(spec: dict, path: Path, rng: random.Random) -> dict:
                 for xi, v in zip(x, vals):
                     ax.annotate(fmt(v, dec), (xi, v), textcoords="offset points", xytext=(0, 6), ha="center", fontsize=fs - 1)
         series = series[:3]
+        ax.set_xticks(x); ax.set_xticklabels(cats, fontsize=fs, rotation=rot, ha="right" if rot else "center")
     else:
         n = len(series) if kind == "group" else 1
         bw = 0.8 / n

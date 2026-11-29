@@ -44,3 +44,46 @@ def test_values_outside_tolerance_and_missing_table_score_zero():
     assert chart_score("<figure>막대 차트</figure>", EL) == 0.0
     no_labels = {**EL, "labels": False}  # 눈금으로 읽는 차트는 5% 까지 허용
     assert chart_score(target("", "구분", EL["cats"], [["수출", [1300.0, 1360.0]], ["수입", [1000.0, 1040.0]]], 0), no_labels) == 1.0
+
+
+def test_usable_fonts_skip_blank_rendering():
+    import pytest
+    pytest.importorskip("matplotlib")
+    from hanparse_vl.charts import usable_fonts
+    import matplotlib.pyplot as plt, numpy as np
+    from hanparse_vl.charts import _draws
+    for name in usable_fonts():
+        assert all(_draws(plt, np, name, s, d) for d in (110, 150) for s in (8, 12))
+
+
+def test_line_chart_has_category_ticks(tmp_path, monkeypatch):
+    import pytest, random
+    pytest.importorskip("matplotlib")
+    import matplotlib.figure
+    from hanparse_vl import charts
+    seen = []
+    orig = matplotlib.figure.Figure.savefig
+    def spy(self, *a, **k):
+        seen.append([t.get_text() for ax in self.axes for t in ax.get_xticklabels()])
+        return orig(self, *a, **k)
+    monkeypatch.setattr(matplotlib.figure.Figure, "savefig", spy)
+    spec = {"cats": ["서울", "부산", "대구"], "series": [["인구", [3.0, 2.0, 1.0]]], "title": "", "corner": "지역"}
+    for seed in range(40):
+        d = charts.render(spec, tmp_path / f"{seed}.png", random.Random(seed))
+        if d["kind"] == "line":
+            assert seen[-1] == ["서울", "부산", "대구"]
+            return
+    pytest.fail("no line chart drawn")
+
+
+def test_render_picks_font_covering_hanja(tmp_path):
+    import pytest, random
+    pytest.importorskip("matplotlib")
+    import matplotlib.pyplot as plt
+    from hanparse_vl.charts import covers, render, usable_fonts
+    if not any(covers(f, "上") for f in usable_fonts()):
+        pytest.skip("no installed font with Hanja")
+    spec = {"cats": ["上半期", "下半期"], "series": [["매출", [1.0, 2.0]]], "title": "", "corner": "구분"}
+    for seed in range(12):
+        render(spec, tmp_path / f"{seed}.png", random.Random(seed))
+        assert covers(plt.rcParams["font.family"][0], "上半期下半期")
