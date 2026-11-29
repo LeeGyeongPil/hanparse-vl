@@ -75,6 +75,8 @@ uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
+KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) into `data/koocr`, then run `python -m hanparse_vl.koocr gt`, `mlx_run --set koocr` and `python -m hanparse_vl.koocr score` (evaluation only; never used for training).
+
 ## Data and licence
 
 - **Code:** Apache-2.0.

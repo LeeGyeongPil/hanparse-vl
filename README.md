@@ -95,6 +95,8 @@ uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
+KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) 를 `data/koocr` 에 받은 뒤 `python -m hanparse_vl.koocr gt` → `mlx_run --set koocr` → `koocr score` 순서로 잽니다(평가 전용, 학습에 쓰지 않음).
+
 `--viz` 를 주면 `data/raw/<문서>/viz_p1.png` 에 정렬 상자가 그려집니다.
 
 ## 구성
@@ -108,6 +110,7 @@ uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 | `hanparse_vl/figtext.py` | 그림 영역을 원본 해상도로 다시 그려 macOS 내장 OCR 로 읽고, 글자 위주 그림만 그림 블록 안 가짜 정답으로 넣기 |
 | `hanparse_vl/charts.py` | 데이터 표(공공 통계)로 한국어 차트(막대·꺾은선·원 등)를 무작위 양식으로 그려 '차트 → 표' 학습·평가 데이터 만들기 |
 | `hanparse_vl/describe.py` | 숫자 데이터 표·차트 뒤 `<desc>` 설명 정답(수치로만 생성)과 설명 사실 정확도 채점 |
+| `hanparse_vl/koocr.py` | KoOCR-Bench v2(평가 전용) 하네스: 평가 세트·제출 파일 변환·공식 채점, 벤치마크 원문서를 수집에서 빼는 목록 |
 | `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
 | `hanparse_vl/mlx_run.py` | MLX 로 모델(+LoRA 어댑터)을 평가 쪽마다 실행해 채점용 예측 파일 생성 |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
