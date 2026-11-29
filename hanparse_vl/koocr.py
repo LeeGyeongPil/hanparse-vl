@@ -2,6 +2,7 @@
 
   # 벤치마크 받기(평가 전용, 학습 금지): huggingface.co/datasets/schift-io/koocr-bench-v2 → data/koocr
   uv run python -m hanparse_vl.koocr gt [--per-slice 5]               → data/bench/gt_koocr[_s5].json (--set koocr[_s5])
+  uv run python -m hanparse_vl.koocr gt --slices tables kostat_wide accounting_table --name koocr_tab   → 표 분야만
   uv run --extra mlx python -m hanparse_vl.mlx_run ... --set koocr_s5 --tag <이름>
   uv run python -m hanparse_vl.koocr score --tag <이름> --set koocr_s5 [--python data/koocr/.venv/bin/python]
   uv run python -m hanparse_vl.koocr exclude                           → data/koocr_exclude.txt(수집에서 뺄 문서 번호)
@@ -24,9 +25,9 @@ ROOT = Path("data/koocr")
 FIG_TAG = re.compile(r"</?figure\b[^>]*>", re.I)
 
 
-def build_gt(root: Path, per_slice: int) -> str:
+def build_gt(root: Path, per_slice: int, slices: list[str] | None = None, name: str = "") -> str:
     rows = [json.loads(l) for l in open(root / "manifest.jsonl")]
-    rows = [r for r in rows if "full" in r["tier"]]
+    rows = [r for r in rows if "full" in r["tier"] and (not slices or r["slice"] in slices)]
     if per_slice:
         rows.sort(key=lambda r: hashlib.sha1(r["id"].encode()).hexdigest())
         seen: dict[str, int] = {}
@@ -35,7 +36,7 @@ def build_gt(root: Path, per_slice: int) -> str:
             if seen.get(r["slice"], 0) < per_slice:
                 picked.append(r); seen[r["slice"]] = seen.get(r["slice"], 0) + 1
         rows = picked
-    name = f"koocr_s{per_slice}" if per_slice else "koocr"
+    name = name or (f"koocr_s{per_slice}" if per_slice else "koocr")
     gt = [{"id": r["id"].replace("/", "__"), "kid": r["id"], "slice": r["slice"],
            "image": str((root / r["image"]).resolve()), "image_area": 0.0, "kind": r["slice"], "elements": []}
           for r in rows]
@@ -86,13 +87,15 @@ def main() -> None:
     ap.add_argument("--root", default=str(ROOT))
     sp = ap.add_subparsers(dest="cmd", required=True)
     g = sp.add_parser("gt"); g.add_argument("--per-slice", type=int, default=0)
+    g.add_argument("--slices", nargs="*", help="이 분야만(예: tables kostat_wide accounting_table)")
+    g.add_argument("--name", default="", help="평가 세트 이름(기본 koocr[_sN])")
     s = sp.add_parser("score"); s.add_argument("--tag", required=True); s.add_argument("--set", default="koocr")
     s.add_argument("--python", default="data/koocr/.venv/bin/python", help="채점기 requirements 가 설치된 파이썬")
     e = sp.add_parser("exclude"); e.add_argument("--out", default="data/koocr_exclude.txt")
     a = ap.parse_args()
     root = Path(a.root)
     if a.cmd == "gt":
-        build_gt(root, a.per_slice)
+        build_gt(root, a.per_slice, a.slices, a.name)
     elif a.cmd == "score":
         score(a.tag, a.set, a.python, root)
     else:
