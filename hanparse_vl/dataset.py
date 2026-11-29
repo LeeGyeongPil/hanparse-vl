@@ -11,6 +11,8 @@
 - 그림 자리(D-006): PDF 이미지 객체(쪽 넓이 1% 이상)마다 정답에 `<figure></figure>` 블록을 둔다.
   HWPX 에는 이미지 속 글자가 없으므로, 모델은 그 자리를 그림 블록으로 내고 채점은 그림 블록 안을 글자 비교에서 뺀다.
   위치: 그림 중심이 어떤 블록 상자 안이면 그 블록 뒤, 아니면 위쪽 끝이 그림보다 아래인 첫 블록 앞.
+- 데이터 표 구조는 PDF 에 실제로 그려진 테두리에 맞춘다(visual_table.py, D-018). 일부 구간에만 그려진 경계에서
+  그려지지 않은 구간의 칸은 합친다(연락처 표의 '담당 부서' 칸 등). --no-visual-tables 로 끈다.
 - 숫자 데이터 표 뒤에는 수치로 만든 설명 `<desc>…</desc>` 를 붙인다(describe.py, D-013a).
 - 출력: <out>/{train,val,test}.jsonl, <out>/img/<쪽 id>.png, <out>/stats.json
 """
@@ -28,10 +30,21 @@ from hwpdown.ir import Table, TextBox
 from hwpdown.render.markdown import RenderOptions, _Renderer
 from hwpdown.render.tables import to_html
 
-from .align import hwp_blocks, purity_path, source_of
+from .align import block_text, hwp_blocks, norm, purity_path, source_of
 from .bench import canon, is_layout
 from .collect import ALLOWED
 from .describe import describe_table
+from .visual_table import locate, page_chars, page_lines, visual_cells
+
+
+def visual_table(table, pdf, p: int, bbox):
+    """PDF p 쪽에 그려진 테두리에 맞춘 표(바꿀 것이 없으면 None)."""
+    page = pdf[p]
+    tp = page.get_textpage()
+    try:
+        return visual_cells(table, locate(table.cells, page_chars(tp, bbox)), *page_lines(page, bbox))
+    finally:
+        tp.close(); page.close()
 
 PAGE_NO = re.compile(r"^[\d\s\-–—]+$")  # 쪽 번호 글상자("- 1 -", "2 - 1")는 화면과 달라 쓰지 않는다
 SPLITS = {**{k: "train" for k in range(8)}, 8: "val", 9: "test"}
@@ -151,6 +164,8 @@ def main() -> None:
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--out", default="data/ds")
     ap.add_argument("--scale", type=float, default=2.0)
+    ap.add_argument("--no-visual-tables", action="store_true",
+                    help="데이터 표 구조를 PDF 에 그려진 테두리에 맞추지 않는다(D-018 이전 정답)")
     ap.add_argument("--span-check", action="store_true",
                     help="다단 문서용: 문단은 상자 순도 대신 찾은 글자열 일치로 판정하고, 못 찾은 블록이 있어도 "
                          "그 블록 주변 쪽만 뺀다(국회 회의록 등)")
@@ -161,7 +176,8 @@ def main() -> None:
     sim = {(d, i): s for d, i, _t, _l, _p, s in purity}
     summary = {d["doc"]: d for d in json.load(open(raw / "summary.json"))["docs"] if "error" not in d}
     files = {s: open(out / f"{s}.jsonl", "w") for s in ("train", "val", "test")}
-    stats = {s: {"docs": 0, "pages": 0, "data_tables": 0, "layout_boxes": 0, "figures": 0, "descs": 0} for s in files}
+    stats = {s: {"docs": 0, "pages": 0, "data_tables": 0, "layout_boxes": 0, "figures": 0, "descs": 0,
+                 "visual_tables": 0} for s in files}
     for d in sorted(p for p in raw.iterdir() if (p / "align.json").exists()):
         if not a.span_check and summary.get(d.name, {}).get("block_cov") != 1.0:
             continue
@@ -174,6 +190,8 @@ def main() -> None:
         blocks, mds = hwp_blocks(source_of(d)), block_markdown(doc)
         if len(blocks) != len(mds):
             continue  # 순서 대응이 깨지면 쓰지 않는다
+        objs = [x for sec in doc.sections for x in sec.blocks]
+        rend = _Renderer(doc, RenderOptions(legend=False, table_mode="html", section_marker=False))
         by_page: dict[int, list] = {}
         for r in al:
             if r.get("skip") or not r.get("matched"):
@@ -213,6 +231,13 @@ def main() -> None:
                     el = {"type": "table", "rows": b["rows"], "cols": b["cols"], "cells": b["cells"]}
                     el["layout"] = is_layout(el)
                     stats[sp]["layout_boxes" if el["layout"] else "data_tables"] += 1
+                    if not el["layout"] and not a.no_visual_tables and isinstance(objs[r["idx"]], Table):
+                        nt = visual_table(objs[r["idx"]], pdf, p, r["bbox"][str(p)])
+                        if nt is not None:  # 보이지 않는 테두리로 나뉜 칸을 합친 구조(D-018)
+                            el["cells"] = [{"r": c.row, "c": c.col, "rs": c.row_span, "cs": c.col_span,
+                                            "text": norm("".join(block_text(x) for x in c.blocks))} for c in nt.cells]
+                            md = to_html(nt, lambda c: rend.cell_text(c, True))
+                            stats[sp]["visual_tables"] += 1
                     desc = "" if el["layout"] else describe_table(el)
                     if desc:  # 숫자 데이터 표 바로 뒤 설명(D-013a)
                         el["desc"] = desc; md = f"{md}\n\n<desc>{desc}</desc>"; stats[sp]["descs"] += 1
