@@ -84,6 +84,8 @@ uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 
 KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) into `data/koocr`, then run `python -m hanparse_vl.koocr gt`, `mlx_run --set koocr` and `python -m hanparse_vl.koocr score` (evaluation only; never used for training).
 
+Table labels follow the borders actually drawn in the PDF (`visual_table.py`): where a row or column boundary is drawn only in part of a table, cells across the undrawn part are merged (HWP files often split one visible cell with invisible borders). Generation stops when the same block of lines starts repeating (`loop.py`).
+
 ## Data and licence
 
 - **Code:** Apache-2.0.
