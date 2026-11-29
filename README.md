@@ -119,7 +119,7 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 | `hanparse_vl/bench.py` | 평가 세트(전체·층화 dev 표본) 생성, Ollama 실행, 채점(글자 1−CER, 표 TEDS, 읽기 순서 Kendall τ, 그림 블록 수) |
 | `hanparse_vl/visual_table.py` | 표 정답 구조를 PDF 에 실제로 그려진 테두리에 맞추기: 일부 구간에만 그려진 경계에서 그려지지 않은 구간의 칸 합치기(점선 포함) |
 | `hanparse_vl/loop.py` | 같은 줄 묶음이 되풀이되는 출력 감지(실행 중 멈춤)와 정리 |
-| `hanparse_vl/figtext.py` | 그림 영역을 원본 해상도로 다시 그려 macOS 내장 OCR 로 읽고, 글자 위주 그림만 그림 블록 안 가짜 정답으로 넣기 |
+| `hanparse_vl/figtext.py` | 그림 영역을 원본 해상도로 다시 그려 macOS 내장 OCR 로 읽고, 글자 위주 그림만 그림 블록 안 가짜 정답으로 넣기. 여러 단 그림은 XY-cut 으로 단마다 읽고, 쪽 이미지에서 12px 미만 글씨는 빼며 그 때문에 30% 넘게 줄면 빈 그림으로 |
 | `hanparse_vl/charts.py` | 데이터 표(공공 통계)로 한국어 차트(막대·꺾은선·원 등)를 무작위 양식으로 그려 '차트 → 표' 학습·평가 데이터 만들기 |
 | `hanparse_vl/describe.py` | 숫자 데이터 표·차트 뒤 `<desc>` 설명 정답(수치로만 생성)과 설명 사실 정확도 채점 |
 | `hanparse_vl/koocr.py` | KoOCR-Bench v2(평가 전용) 하네스: 평가 세트·제출 파일 변환·공식 채점, 벤치마크 원문서를 수집에서 빼는 목록 |

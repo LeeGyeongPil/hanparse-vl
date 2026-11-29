@@ -8,7 +8,11 @@
   Vision 글자 인식(정확 모드, 한국어+영어)을 돌리고, 그림 블록을 `<figure>\\n이미지 속 글자\\n</figure>` 로 채운다.
 - 사진·로고·흐린 화면 캡처는 OCR 이 깨진 글자를 낸다. 깨진 글자를 배우면 지어내는 습관이 생기므로
   '글자 위주 그림'(keep_text 규칙)만 글자를 넣고, 나머지는 빈 그림 블록으로 둔다(D-010a).
-- 결과는 <ds>/figtext.jsonl 에 쪽마다 저장해 두고(이어하기), {train,val,test}.jsonl 의 target_md 와
+- 순서(D-020): 여러 단·상자 그림은 같은 높이의 왼쪽·오른쪽 글을 한 줄로 이어 붙이지 않도록 가장 넓은 빈 띠에서
+  재귀로 잘라(XY-cut) 단마다 읽는다. 모델이 보는 쪽 이미지에서 글줄 높이 12px(약 6pt) 미만(사진 속 깨알 글씨)은 뺀다.
+  항목 이름(짧은 글)과 값이 줄마다 나란한 곳은 단으로 자르지 않는다(포스터의 모집기간·신청방법 등).
+  작은 글씨를 빼서 글자가 30% 넘게 줄어드는 그림은 반쪽 정답이 되므로 빈 그림 블록으로 둔다.
+- 결과(OCR 조각)는 <ds>/figtext_v3.jsonl 에 쪽마다 저장해 두고(이어하기), {train,val,test}.jsonl 의 target_md 와
   그림 요소(text, ocr 필드)를 고쳐 쓴다. 여러 번 돌려도 결과가 같다.
 - 이 글자는 사람이 확인한 정답이 아니라 OCR 결과다. 채점에서도 '그림 글자(가짜 정답)'로 따로 보고한다.
 """
@@ -35,6 +39,59 @@ def group_lines(obs: list[tuple[str, float, float, float, float]]) -> str:
     return "\n".join(" ".join(t for t, *_ in sorted(r[1], key=lambda o: o[1])) for r in rows).strip()
 
 
+def xy_order(obs: list, min_x_gap: float = 1.0) -> str:
+    """여러 단·상자로 된 그림을 사람이 읽는 순서로: 가로·세로 빈 띠 중 가장 넓은 곳에서 재귀로 자른다(XY-cut).
+    세로로 자르는 띠(단 사이)는 줄 높이 중앙값의 min_x_gap 배보다 넓어야 한다(낱말 사이 여백은 자르지 않는다).
+    더 자를 곳이 없으면 group_lines 로 줄을 묶는다. 조각은 (글자, x, y, w, h, ...; 원점 왼쪽 아래, 0~1)."""
+    if len(obs) <= 1:
+        return group_lines(obs)
+    hs = sorted(o[4] for o in obs)
+    med = hs[len(hs) // 2]
+    cys = [o[2] + o[4] / 2 for o in obs]
+    if max(cys) - min(cys) < 0.5 * med:  # 한 줄 높이에 다 있으면(넓은 여백을 둔 '이름 값' 등) 한 줄이다
+        return group_lines(obs)
+
+    def gaps(lo_hi):
+        iv = sorted(lo_hi)
+        out, end = [], iv[0][1]
+        for a, b in iv[1:]:
+            if a > end:
+                out.append((a - end, (end + a) / 2))
+            end = max(end, b)
+        return out
+
+    def label_value(at):
+        """왼쪽이 짧은 항목 이름(6자 이하)이고 오른쪽 값이 그 두 배 이상 길며 줄마다 높이가 맞으면 항목-값 표(포스터의 모집기간·신청방법 등)다.
+        이때 단으로 자르면 이름과 값이 떨어지므로 자르지 않는다."""
+        left = [o for o in obs if o[1] + o[3] / 2 < at]
+        right = [o for o in obs if o[1] + o[3] / 2 >= at]
+        if not left or not right:
+            return False
+        def mlen(xs):
+            v = sorted(len("".join(o[0].split())) for o in xs)
+            return v[len(v) // 2]
+        aligned = sum(any(abs((o[2] + o[4] / 2) - (q[2] + q[4] / 2)) < 0.5 * med for q in right) for o in left)
+        return mlen(left) <= 6 and mlen(right) >= 2 * mlen(left) and aligned / len(left) >= 0.6
+
+    ys = gaps([(o[2], o[2] + o[4]) for o in obs])
+    xs = [g for g in gaps([(o[1], o[1] + o[3]) for o in obs]) if g[0] > min_x_gap * med and not label_value(g[1])]
+    best = max([(g, "y", at) for g, at in ys] + [(g, "x", at) for g, at in xs], default=None)
+    if best is None:
+        return group_lines(obs)
+    _, axis, at = best
+    if axis == "y":  # 위 → 아래
+        parts = [[o for o in obs if o[2] + o[4] / 2 > at], [o for o in obs if o[2] + o[4] / 2 <= at]]
+    else:  # 왼 → 오른
+        parts = [[o for o in obs if o[1] + o[3] / 2 < at], [o for o in obs if o[1] + o[3] / 2 >= at]]
+    return "\n".join(t for t in (xy_order(p, min_x_gap) for p in parts) if t)
+
+
+def legible(obs: list, fig_h_px: float, min_px: float = 12.0) -> list:
+    """모델이 보는 쪽 이미지에서 글줄 높이가 min_px 보다 작은 조각(사진 속 깨알 글씨 등)은 뺀다.
+    모델이 읽을 수 없는 글자를 정답에 두면 지어내기를 배운다."""
+    return [o for o in obs if o[4] * fig_h_px >= min_px]
+
+
 def fill_figures(target_md: str, texts: list[str]) -> str:
     """target_md 의 그림 블록을 차례대로 그림 글자로 채운다(이미 채운 블록도 다시 채운다)."""
     it = iter(texts)
@@ -59,8 +116,8 @@ def keep_text(text: str, min_lines: int = 3, min_chars: int = 30, min_good: floa
     return sum(bool(GOOD.match(ch)) for ch in chars) / len(chars) >= min_good
 
 
-def vision_ocr(images) -> list[tuple[str, float]]:
-    """PIL 이미지마다 (글자, 평균 확신도). macOS 전용."""
+def vision_ocr(images) -> list[list[list]]:
+    """PIL 이미지마다 OCR 조각 [글자, x, y, w, h, 확신도] 목록(원점 왼쪽 아래, 0~1). macOS 전용."""
     import io
     import objc, Vision
     from Foundation import NSData
@@ -76,14 +133,14 @@ def vision_ocr(images) -> list[tuple[str, float]]:
             req.setRecognitionLanguages_(["ko-KR", "en-US"])
             h = Vision.VNImageRequestHandler.alloc().initWithData_options_(NSData.dataWithBytes_length_(raw, len(raw)), None)
             ok, _err = h.performRequests_error_([req], None)
-            obs, confs = [], []
+            obs = []
             for r in (req.results() or []) if ok else []:
                 c = r.topCandidates_(1)[0]
                 if c.confidence() >= MIN_CONF:
                     b = r.boundingBox()
-                    obs.append((str(c.string()), b.origin.x, b.origin.y, b.size.width, b.size.height))
-                    confs.append(float(c.confidence()))
-            out.append((group_lines(obs), round(sum(confs) / len(confs), 3) if confs else 0.0))
+                    obs.append([str(c.string()), round(b.origin.x, 5), round(b.origin.y, 5), round(b.size.width, 5),
+                                round(b.size.height, 5), round(float(c.confidence()), 3)])
+            out.append(obs)
     return out
 
 
@@ -111,9 +168,11 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ds", default="data/ds")
     ap.add_argument("--raw", default="data/raw")
+    ap.add_argument("--page-scale", type=float, default=2.0, help="dataset.py 가 쪽 이미지를 그린 배율(px/pt)")
+    ap.add_argument("--min-px", type=float, default=12.0, help="쪽 이미지에서 이보다 낮은 글줄은 뺀다")
     a = ap.parse_args()
     ds, raw = Path(a.ds), Path(a.raw)
-    cache_f = ds / "figtext_v2.jsonl"  # 원본 해상도 재인식 결과(v1 = 쪽 이미지 영역 OCR 은 쓰지 않는다)
+    cache_f = ds / "figtext_v3.jsonl"  # OCR 조각 그대로(v3). v2 는 줄로 묶은 글만 남겨 다시 묶을 수 없었다
     cache = {}
     if cache_f.exists():
         for line in open(cache_f):
@@ -134,8 +193,8 @@ def main() -> None:
                         page = pdf[r["page"] - 1]
                         crops = render_figures(page, boxes)
                         res = vision_ocr([im for im, _ in crops])
-                        cache[r["id"]] = [{"bbox": bx, "text": t, "conf": cf_, "scale": round(sc, 2)}
-                                          for bx, (t, cf_), (_, sc) in zip(boxes, res, crops)]
+                        cache[r["id"]] = [{"bbox": bx, "obs": obs, "scale": round(sc, 2)}
+                                          for bx, obs, (_, sc) in zip(boxes, res, crops)]
                         for im, _ in crops:
                             im.close()
                     finally:
@@ -146,11 +205,17 @@ def main() -> None:
                         print(f"ocr {done} pages", flush=True)
                 texts = []
                 for e, f in zip(figs, cache[r["id"]]):
-                    kept = keep_text(f["text"])
-                    e["text"], e["ocr"] = (f["text"] if kept else ""), "vision"
+                    fig_h_px = (f["bbox"][3] - f["bbox"][1]) * a.page_scale
+                    seen = legible(f["obs"], fig_h_px, a.min_px)
+                    n_all = sum(len("".join(o[0].split())) for o in f["obs"])
+                    n_seen = sum(len("".join(o[0].split())) for o in seen)
+                    text = xy_order(seen)
+                    # 읽을 수 없는 작은 글씨가 30% 넘게 빠지면 정답이 반쪽이 된다(제목만 남음) → 그림 전체를 빈 블록으로
+                    kept = keep_text(text) and n_seen >= 0.7 * n_all
+                    e["text"], e["ocr"] = (text if kept else ""), "vision"
                     e.pop("ocr_raw", None)
                     texts.append(e["text"])
-                    n_ocr += bool(f["text"]); n_kept += kept
+                    n_ocr += bool(text); n_kept += kept
                 r["target_md"] = fill_figures(r["target_md"], texts)
                 n_fig += len(figs)
             with open(ds / f"{split}.jsonl", "w") as f:

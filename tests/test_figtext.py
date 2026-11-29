@@ -51,3 +51,34 @@ def test_number_heavy_figure_text_is_treated_as_chart():
     schedule = ("시간 프로그램\n09:30~10:00 등록 및 참석자 안내\n10:00~10:10 개회사 - 처장 (국가데이터처)\n"
                 "10:10~10:15 축사 - 혁신관 (대전광역시)\n세션 1: 변화하는 범죄환경과 국제표준 대응")
     assert not keep_text(chart) and keep_text(schedule)
+
+
+def test_xy_order_reads_columns_separately():
+    from hanparse_vl.figtext import xy_order
+    h = 0.04
+    obs = [("공공기관", 0.05, 0.80, 0.25, h), ("민간기업", 0.40, 0.80, 0.2, h), ("전문가그룹", 0.72, 0.80, 0.25, h),
+           ("한국데이터산업진흥원", 0.05, 0.70, 0.28, h), ("네이버", 0.40, 0.70, 0.1, h), ("동국대학교", 0.72, 0.70, 0.2, h),
+           ("정보사회진흥원", 0.05, 0.60, 0.25, h), ("신한카드", 0.40, 0.60, 0.12, h)]
+    assert xy_order(obs).split("\n") == ["공공기관", "한국데이터산업진흥원", "정보사회진흥원", "민간기업", "네이버",
+                                         "신한카드", "전문가그룹", "동국대학교"]
+
+
+def test_xy_order_keeps_words_on_one_line():
+    from hanparse_vl.figtext import xy_order
+    obs = [("모집기간", 0.05, 0.5, 0.15, 0.05), ("11.9(월)", 0.22, 0.5, 0.15, 0.05), ("다음 줄", 0.05, 0.4, 0.2, 0.05)]
+    assert xy_order(obs) == "모집기간 11.9(월)\n다음 줄"
+
+
+def test_legible_drops_tiny_text():
+    from hanparse_vl.figtext import legible
+    obs = [("큰 글", 0, 0.5, 0.3, 0.1, 0.9), ("깨알", 0, 0.1, 0.3, 0.02, 0.9)]
+    assert [o[0] for o in legible(obs, fig_h_px=300)] == ["큰 글"]
+
+
+def test_xy_order_keeps_label_value_rows():
+    from hanparse_vl.figtext import xy_order
+    h = 0.04
+    obs = [("모집대상", 0.05, 0.8, 0.12, h), ("만 19세 ~ 만 39세 청년", 0.30, 0.8, 0.5, h),
+           ("모집인원", 0.05, 0.7, 0.12, h), ("25명 내외", 0.30, 0.7, 0.2, h),
+           ("신청방법", 0.05, 0.6, 0.12, h), ("청년인재 DB 에서 지원", 0.30, 0.6, 0.45, h)]
+    assert xy_order(obs).split("\n") == ["모집대상 만 19세 ~ 만 39세 청년", "모집인원 25명 내외", "신청방법 청년인재 DB 에서 지원"]
