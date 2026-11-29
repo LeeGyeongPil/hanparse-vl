@@ -230,15 +230,25 @@ def viz(doc_dir: Path, res: list[dict], st: Stream, limit_pages: int = 3) -> Non
     pdf.close()
 
 
+def source_of(d: Path) -> Path:
+    """문서 폴더의 구조 원본: doc.hwpx 가 있으면 그것, 없으면 doc.hwp(HWP 5.x, 국회 회의록 등)."""
+    return d / "doc.hwpx" if (d / "doc.hwpx").exists() else d / "doc.hwp"
+
+
+def purity_path(raw: Path) -> Path:
+    """정렬 정밀도 파일. 기본 data/raw 는 예전처럼 data/purity.json, 다른 원본 폴더는 그 폴더 안에 둔다."""
+    return raw.parent / "purity.json" if raw.name == "raw" else raw / "purity.json"
+
+
 def precision(raw: Path) -> dict:
     """정렬 정밀도: 블록 상자 안에 실제로 있는 PDF 글자와 블록 텍스트의 유사도(0~1).
 
-    결과는 raw 의 상위 폴더 purity.json 에 [문서, 블록번호, 종류, 글자수, 순도, 유사도] 로 쓴다.
+    결과는 purity_path(raw) 에 [문서, 블록번호, 종류, 글자수, 순도, 유사도] 로 쓴다.
     """
     rows = []
     for f in sorted(raw.glob("*/align.json")):
         d = f.parent
-        st, bl = pdf_stream(d / "doc.pdf"), hwp_blocks(d / "doc.hwpx")
+        st, bl = pdf_stream(d / "doc.pdf"), hwp_blocks(source_of(d))
         for r in json.load(open(f))["blocks"]:
             if not r.get("matched"):
                 continue
@@ -254,7 +264,7 @@ def precision(raw: Path) -> dict:
             reg, t = "".join(region), bl[r["idx"]]["text"]
             pur = len(t) / max(len(reg), 1) if len(reg) >= len(t) else 1.0
             rows.append([d.name, r["idx"], r["type"], len(t), round(pur, 3), round(fuzz.ratio(t, reg) / 100, 3)])
-    (raw.parent / "purity.json").write_text(json.dumps(rows))
+    purity_path(raw).write_text(json.dumps(rows))
     out = {}
     for typ in ("para", "textbox", "table"):
         xs = [x for x in rows if x[2] == typ]
@@ -270,11 +280,11 @@ def main() -> None:
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--viz", type=int, default=0)
     a = ap.parse_args()
-    docs = sorted(p for p in Path(a.raw).iterdir() if (p / "doc.hwpx").exists())
+    docs = sorted(p for p in Path(a.raw).iterdir() if source_of(p).exists() and (p / "doc.pdf").exists())
     summary = []
     for k, d in enumerate(docs):
         try:
-            blocks = hwp_blocks(d / "doc.hwpx")
+            blocks = hwp_blocks(source_of(d))
             st = pdf_stream(d / "doc.pdf")
         except Exception as e:  # 읽기 실패도 결과로 남긴다
             summary.append({"doc": d.name, "error": f"{type(e).__name__}: {e}"[:200]}); continue

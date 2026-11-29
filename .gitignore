@@ -14,3 +14,5 @@ runs/
 data/charts
 data/koocr
 data/koocr_exclude.txt
+data/raw_asm
+data/ds_asm

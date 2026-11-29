@@ -2,6 +2,7 @@
 
   uv run python -m hanparse_vl.bench build-gt --ds data/ds [--split test]          평가 분할 전체 → gt.json
   uv run python -m hanparse_vl.bench build-gt --ds data/ds --split val --dev 60    고정 dev 표본(표·그림·글 각 20쪽) → gt_dev.json
+  uv run python -m hanparse_vl.bench build-gt --ds data/ds_asm --split test --name asm   다른 데이터셋의 평가 분할 → gt_asm.json
   uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0 [--set dev]       Ollama 로 쪽마다 pred/<model>/<page>.md (이어하기)
   uv run python -m hanparse_vl.bench score --model ... [--set dev]                 글자 1-CER, 표 TEDS, 읽기 순서(Kendall τ)
 
@@ -404,6 +405,7 @@ def main() -> None:
     b.add_argument("--ds", default="data/ds", help="데이터셋 폴더(dataset.py 출력)")
     b.add_argument("--split", default="test")
     b.add_argument("--dev", type=int, default=0, help="0 이 아니면 이 쪽 수의 층화 고정 표본만(이름 dev)")
+    b.add_argument("--name", default="", help="평가 세트 이름(gt_<이름>.json). 비우면 dev 또는 분할 이름")
     r = sp.add_parser("run"); r.add_argument("--model", required=True); r.add_argument("--host", default="http://localhost:11434")
     r.add_argument("--think", action="store_true")
     s = sp.add_parser("score"); s.add_argument("--model", required=True)
@@ -411,7 +413,7 @@ def main() -> None:
         x.add_argument("--tag", default="", help="같은 모델의 다른 실행(프롬프트·어댑터 등)을 pred/<model>__<tag> 에 따로 둔다")
         x.add_argument("--set", default="test", help="평가 세트: test(gt.json) 또는 dev(gt_dev.json)")
     a = ap.parse_args()
-    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split, a.dev)
+    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split, a.dev, a.name)
     elif a.cmd == "run": run(a.model, a.host, a.think, a.tag, a.set)
     else: score(a.model, a.tag, a.set)
 

@@ -23,12 +23,13 @@ import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_c
 
 import hwpdown
+from rapidfuzz.distance import Levenshtein
 from hwpdown.ir import Table, TextBox
 from hwpdown.render.markdown import RenderOptions, _Renderer
 from hwpdown.render.tables import to_html
 
-from .align import hwp_blocks
-from .bench import is_layout
+from .align import hwp_blocks, purity_path, source_of
+from .bench import canon, is_layout
 from .collect import ALLOWED
 from .describe import describe_table
 
@@ -127,24 +128,27 @@ def main() -> None:
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--out", default="data/ds")
     ap.add_argument("--scale", type=float, default=2.0)
+    ap.add_argument("--span-check", action="store_true",
+                    help="다단 문서용: 문단은 상자 순도 대신 찾은 글자열 일치로 판정하고, 못 찾은 블록이 있어도 "
+                         "그 블록 주변 쪽만 뺀다(국회 회의록 등)")
     a = ap.parse_args()
     raw, out = Path(a.raw), Path(a.out)
     (out / "img").mkdir(parents=True, exist_ok=True)
-    purity = json.load(open(raw.parent / "purity.json"))
+    purity = json.load(open(purity_path(raw)))
     sim = {(d, i): s for d, i, _t, _l, _p, s in purity}
     summary = {d["doc"]: d for d in json.load(open(raw / "summary.json"))["docs"] if "error" not in d}
     files = {s: open(out / f"{s}.jsonl", "w") for s in ("train", "val", "test")}
     stats = {s: {"docs": 0, "pages": 0, "data_tables": 0, "layout_boxes": 0, "figures": 0, "descs": 0} for s in files}
     for d in sorted(p for p in raw.iterdir() if (p / "align.json").exists()):
-        if summary.get(d.name, {}).get("block_cov") != 1.0:
+        if not a.span_check and summary.get(d.name, {}).get("block_cov") != 1.0:
             continue
         lic = json.loads((d / "meta.json").read_text()).get("license")
         if lic not in ALLOWED:
             continue  # 공공누리 0·1유형이 아니면 쓰지 않는다
         sp = split_of(d.name)
         al = json.load(open(d / "align.json"))["blocks"]
-        doc = hwpdown.read(str(d / "doc.hwpx"))
-        blocks, mds = hwp_blocks(d / "doc.hwpx"), block_markdown(doc)
+        doc = hwpdown.read(str(source_of(d)))
+        blocks, mds = hwp_blocks(source_of(d)), block_markdown(doc)
         if len(blocks) != len(mds):
             continue  # 순서 대응이 깨지면 쓰지 않는다
         by_page: dict[int, list] = {}
@@ -153,9 +157,27 @@ def main() -> None:
                 continue
             for p in r["bbox"]:
                 by_page.setdefault(int(p), []).append(r)
+        unsafe: set[int] = set()
+        if a.span_check:  # 못 찾은 블록이 들어갔을 수 있는 쪽(앞뒤로 찾은 블록의 쪽 사이)은 쓰지 않는다
+            found = [(i, r["pages"]) for i, r in enumerate(al) if r.get("matched")]
+            for i, r in enumerate(al):
+                if r.get("skip") or r.get("matched"):
+                    continue
+                before = [pg for j, pg in found if j < i]; after = [pg for j, pg in found if j > i]
+                lo = before[-1][-1] if before else 0
+                hi = after[0][0] if after else 10 ** 6
+                unsafe.update(range(lo, min(hi, lo + 50) + 1))
+
+        def ok(r) -> bool:
+            if len(r["pages"]) != 1:
+                return False
+            if a.span_check and r["type"] != "table":
+                return r.get("score", 0) >= 0.9  # 찾은 글자열 일치(anchor·nearest = 1.0)
+            return sim.get((d.name, r["idx"]), 0) >= 0.9
+
         pdf, used = pdfium.PdfDocument(str(d / "doc.pdf")), 0
         for p, rs in sorted(by_page.items()):
-            if any(len(r["pages"]) != 1 or sim.get((d.name, r["idx"]), 0) < 0.9 for r in rs):
+            if p in unsafe or not all(ok(r) for r in rs):
                 continue
             items = []  # (상자, 채점 요소, 학습 정답 조각)
             for r in rs:
@@ -173,6 +195,13 @@ def main() -> None:
                 else:
                     el = {"type": "para", "text": b["text"]}
                 items.append((r["bbox"][str(p)], el, md))
+            if a.span_check:  # 마지막 확인: 쪽 정답 글이 그 쪽 PDF 글자층과 맞아야 한다(되풀이 명단이 엉뚱한 쪽에 붙는 경우 등)
+                pt = canon(pdf[p].get_textpage().get_text_range())
+                gt = canon("".join(e["text"] if e["type"] == "para" else "".join(c["text"] for c in e["cells"])
+                                   for _, e, _ in items))
+                if 1 - Levenshtein.distance(gt, pt) / max(len(gt), len(pt), 1) < 0.9:
+                    stats[sp]["rejected_pages"] = stats[sp].get("rejected_pages", 0) + 1
+                    continue
             figs, area = page_figures(pdf[p])
             for k, at in sorted(zip(range(len(figs)), place_figures([x[0] for x in items], figs)),
                                 key=lambda x: (x[1], x[0]), reverse=True):
