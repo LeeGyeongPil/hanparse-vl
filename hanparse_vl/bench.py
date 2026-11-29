@@ -324,6 +324,54 @@ def chart_score(raw: str, el: dict, tol_label: float = 0.01, tol_read: float = 0
     return best_ok / len(triples)
 
 
+def para_positions(paras: list[str], pt: str, min_len: int = 8) -> list[tuple[int, int]]:
+    """순서 채점용: 정답 문단(정규화 글) 번호 → 예측 글 안 시작 위치.
+    똑같은 글이 예측에 여러 번 나오면(회의록의 같은 의원 명단, 줄 경계에 걸친 같은 이름 줄 등) 정답 전체와 예측 전체를
+    정렬했을 때 기대되는 위치에 가장 가까운 곳을 고른다 — 같은 글 중 어느 것인지는 화면으로도 가릴 수 없으므로.
+    한 곳에만 있으면 그곳(옮겨 쓴 문단은 옮긴 자리로 잡혀 순서 오류로 센다). 똑같은 글이 없을 때만 비슷한 곳(80점 이상)."""
+    starts, acc = [], 0
+    for et in paras:
+        starts.append(acc); acc += len(et)
+    gmap = None
+    out = []
+    for k, et in enumerate(paras):
+        if len(et) < min_len:
+            continue
+        hits, i = [], pt.find(et)
+        while i >= 0:
+            hits.append(i); i = pt.find(et, i + 1)
+        if len(hits) == 1:
+            out.append((k, hits[0]))
+        elif hits:
+            if gmap is None:
+                gmap = _char_map("".join(paras), pt)
+            want = gmap[starts[k]]
+            out.append((k, min(hits, key=lambda h: abs(h - want))))
+        else:  # 비슷한 곳: 기대 위치 근처를 먼저 보고, 없으면 전체에서(멀리 옮긴 문단은 그 자리로 잡힌다)
+            if gmap is None:
+                gmap = _char_map("".join(paras), pt)
+            w = max(30, len(et))
+            lo = max(0, gmap[starts[k]] - w)
+            al = fuzz.partial_ratio_alignment(et, pt[lo: gmap[starts[k]] + len(et) + w], score_cutoff=80)
+            if al:
+                out.append((k, lo + al.dest_start))
+                continue
+            al = fuzz.partial_ratio_alignment(et, pt, score_cutoff=80)
+            if al:
+                out.append((k, al.dest_start))
+    return out
+
+
+def _char_map(a: str, b: str) -> list[int]:
+    """a 의 글자 위치 → 전체 정렬(편집 거리)에서 대응하는 b 의 위치."""
+    m = [0] * (len(a) + 1)
+    for tag, i1, i2, j1, j2 in Levenshtein.opcodes(a, b):
+        for i in range(i1, i2):
+            m[i] = j1 + (min(i - i1, j2 - j1 - 1) if j2 > j1 else 0)
+    m[len(a)] = len(b)
+    return m
+
+
 def score(model: str, tag: str = "", gset: str = "test") -> None:
     gt = json.load(open(gt_file(gset)))
     pdir = pred_dir(model, tag)
@@ -364,12 +412,7 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
             else:
                 tscores.append(0.0)
         # 순서: 8자 이상 문단의 예측 내 위치로 Kendall τ
-        pos = []
-        for k, e in enumerate(x for x in pg["elements"] if x["type"] == "para"):
-            et = canon(e["text"])
-            if len(et) >= 8:
-                al = fuzz.partial_ratio_alignment(et, pt, score_cutoff=80)
-                if al: pos.append((k, al.dest_start))
+        pos = para_positions([canon(x["text"]) for x in pg["elements"] if x["type"] == "para"], pt)
         conc = disc = 0
         for i in range(len(pos)):
             for j in range(i + 1, len(pos)):
