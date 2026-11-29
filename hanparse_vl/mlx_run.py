@@ -5,6 +5,7 @@
 
 - 정답 목록은 bench build-gt 가 만든 평가 세트(--set test → gt.json, dev → gt_dev.json), 지시문은 --prompt 판(bench.PROMPTS, 학습 때와 같은 판을 쓴다).
 - 탐욕 디코딩(temperature 0), 최대 4096 토큰. 이미 만든 쪽은 건너뛴다(이어하기).
+- 끝에서 같은 줄 묶음이 4번 넘게 되풀이되면(loop.tail_loop) 생성을 멈추고 되풀이를 한 번만 남긴다(--no-loop-stop 으로 끔).
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ import argparse, json, time
 from pathlib import Path
 
 from .bench import PROMPT_DEFAULT, PROMPTS, gt_file, pred_dir
+from .loop import deloop, tail_loop
 
 
 def main() -> None:
@@ -23,9 +25,10 @@ def main() -> None:
     ap.add_argument("--max-tokens", type=int, default=4096)
     ap.add_argument("--limit", type=int, default=0, help="앞에서부터 이 쪽 수만(0 = 전부)")
     ap.add_argument("--prompt", default=PROMPT_DEFAULT, choices=sorted(PROMPTS), help="지시문 판(학습 때와 같은 판)")
+    ap.add_argument("--no-loop-stop", action="store_true", help="되풀이 감지로 멈추지 않는다(예전 동작)")
     a = ap.parse_args()
 
-    from mlx_vlm import generate, load
+    from mlx_vlm import load, stream_generate
     from mlx_vlm.prompt_utils import apply_chat_template
 
     model, processor = load(a.model, adapter_path=a.adapter)
@@ -37,11 +40,22 @@ def main() -> None:
         if f.exists():
             continue
         t0 = time.time()
-        r = generate(model, processor, prompt, image=[pg["image"]], max_tokens=a.max_tokens, temperature=0.0)
-        f.write_text(r.text)
+        text, r, looped = "", None, False
+        gen = stream_generate(model, processor, prompt, image=[pg["image"]], max_tokens=a.max_tokens, temperature=0.0)
+        try:
+            for r in gen:
+                text += r.text
+                if not a.no_loop_stop and r.generation_tokens % 64 == 0 and tail_loop(text):
+                    looped = True
+                    break
+        finally:
+            gen.close()
+        if looped:
+            text = deloop(text)
+        f.write_text(text)
         st = {"id": pg["id"], "sec": round(time.time() - t0, 1), "prompt_tokens": r.prompt_tokens,
               "generation_tokens": r.generation_tokens, "peak_gb": round(r.peak_memory, 2),
-              "hit_max": r.generation_tokens >= a.max_tokens, "chars": len(r.text)}
+              "hit_max": r.generation_tokens >= a.max_tokens, "loop_stop": looped, "chars": len(text)}
         print(st, flush=True)
         with open(out / "_stats.jsonl", "a") as fh:
             fh.write(json.dumps(st) + "\n")
