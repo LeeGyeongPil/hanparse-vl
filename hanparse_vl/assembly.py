@@ -12,7 +12,7 @@
 """
 from __future__ import annotations
 
-import argparse, json, time, urllib.parse, urllib.request
+import argparse, json, random, time, urllib.parse, urllib.request
 from pathlib import Path
 
 API = "https://open.assembly.go.kr/portal/openapi/nzbyfwhwaoanttzje"
@@ -30,26 +30,22 @@ TERM_YEARS = {17: range(2004, 2009), 18: range(2008, 2013), 19: range(2012, 2017
 
 
 def meetings(term: int, need: int) -> list[dict]:
-    """한 대수의 본회의 회의를 need 개까지, 해마다 고르게(목록 API 는 CONF_DATE 가 필요하다).
-    안건 행을 회의 번호로 묶는다."""
-    years = list(TERM_YEARS[term])
+    """한 대수의 본회의 회의를 need 개까지. 목록 API 는 CONF_DATE(연 또는 연-월)가 필요하고 행이 안건 단위라,
+    달마다 첫 쪽만 보아 회의를 고르게 모은다(달 순서는 고정 섞기)."""
+    months = [f"{y}-{m:02d}" for y in TERM_YEARS[term] for m in range(1, 13)]
+    random.Random(term).shuffle(months)
     out: dict[int, dict] = {}
-    for k, y in enumerate(years):
-        want = need * (k + 1) // len(years)  # 해마다 몫만큼
-        pi = 1
-        while len(out) < want and pi <= 20:
-            time.sleep(1)
-            d = json.loads(get(API + "?" + urllib.parse.urlencode(
-                {"Type": "json", "pSize": 5, "pIndex": pi, "DAE_NUM": term, "CONF_DATE": y})))
-            key = next(iter(d))
-            rows = d[key][1].get("row", []) if isinstance(d[key], list) and len(d[key]) > 1 else []
-            if not rows:
-                break
-            for r in rows:
-                if len(out) < want:
-                    out.setdefault(r["CONFER_NUM"], {"id": str(r["CONFER_NUM"]), "title": r["TITLE"],
-                                                     "date": r["CONF_DATE"], "term": term})
-            pi += 1
+    for ym in months:
+        if len(out) >= need:
+            break
+        time.sleep(1)
+        d = json.loads(get(API + "?" + urllib.parse.urlencode(
+            {"Type": "json", "pSize": 5, "pIndex": 1, "DAE_NUM": term, "CONF_DATE": ym})))
+        key = next(iter(d))
+        rows = d[key][1].get("row", []) if isinstance(d[key], list) and len(d[key]) > 1 else []
+        for r in rows[:1]:  # 달마다 한 회의
+            out.setdefault(r["CONFER_NUM"], {"id": str(r["CONFER_NUM"]), "title": r["TITLE"], "date": r["CONF_DATE"],
+                                             "term": term})
     return list(out.values())
 
 

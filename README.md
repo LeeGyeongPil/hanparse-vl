@@ -76,6 +76,12 @@ uv run --extra ocr python -m hanparse_vl.figtext
 # 3-2) 차트 → 표 데이터(평가 세트 data/bench/gt_chart.json 포함)
 uv run --with matplotlib python -m hanparse_vl.charts
 
+# 3-3) 2단 문서(국회 회의록)와 손글씨 합성(글꼴은 google/fonts 의 OFL 손글씨체를 data/fonts 에)
+uv run python -m hanparse_vl.assembly --per-term 24
+uv run python -m hanparse_vl.align --raw data/raw_asm
+uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check
+uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts
+
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60
@@ -111,6 +117,8 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 | `hanparse_vl/charts.py` | 데이터 표(공공 통계)로 한국어 차트(막대·꺾은선·원 등)를 무작위 양식으로 그려 '차트 → 표' 학습·평가 데이터 만들기 |
 | `hanparse_vl/describe.py` | 숫자 데이터 표·차트 뒤 `<desc>` 설명 정답(수치로만 생성)과 설명 사실 정확도 채점 |
 | `hanparse_vl/koocr.py` | KoOCR-Bench v2(평가 전용) 하네스: 평가 세트·제출 파일 변환·공식 채점, 벤치마크 원문서를 수집에서 빼는 목록 |
+| `hanparse_vl/assembly.py` | 국회 회의록(제17~21대, 2단, 공공누리 제1유형) HWP+PDF 수집. 정렬·데이터셋은 `--span-check` 로 쪽마다 PDF 글자층과 대조 |
+| `hanparse_vl/handwriting.py` | OFL 한국어 손글씨체로 손편지 모양 합성 데이터(편지지·줄·글자 흔들기·잉크·잡음) |
 | `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
 | `hanparse_vl/mlx_run.py` | MLX 로 모델(+LoRA 어댑터)을 평가 쪽마다 실행해 채점용 예측 파일 생성 |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
@@ -126,4 +134,4 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 
 ## 출처 표시
 
-본 연구는 대한민국 정책브리핑(www.korea.kr)의 공공누리 제0·1유형 자료를 이용합니다. HWP/HWPX 해석에는 [hwpdown](https://github.com/LeeGyeongPil/hwpdown)을 씁니다.
+본 연구는 대한민국 정책브리핑(www.korea.kr)의 공공누리 제0·1유형 자료와 국회 회의록(record.assembly.go.kr, 공공누리 제1유형)을 이용합니다. 손글씨 합성에는 SIL Open Font License 글꼴(나눔손글씨 등, google/fonts)을 씁니다. HWP/HWPX 해석에는 [hwpdown](https://github.com/LeeGyeongPil/hwpdown)을 씁니다.

@@ -60,6 +60,9 @@ uv run python -m hanparse_vl.align --viz 3                            # align HW
 uv run python -m hanparse_vl.dataset                                   # page dataset, fixed document-level split 8:1:1
 uv run --extra ocr python -m hanparse_vl.figtext                       # macOS: OCR text inside figures as pseudo-labels (uv sync --extra ocr)
 uv run --with matplotlib python -m hanparse_vl.charts                  # chart -> table data from statistics tables (+ data/bench/gt_chart.json)
+uv run python -m hanparse_vl.assembly --per-term 24                    # two-column assembly minutes (HWP+PDF, KOGL Type 1)
+uv run python -m hanparse_vl.align --raw data/raw_asm && uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check
+uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts   # synthetic handwritten letters from OFL fonts
 uv run python -m hanparse_vl.bench build-gt --split test               # full test split (milestones)
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60       # fixed 60-page dev sample from val (iterations)
 ollama pull qwen3.5:4b-q8_0
@@ -85,4 +88,4 @@ KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datas
 
 ## Attribution
 
-This research uses KOGL Type 0 and Type 1 material from the Korea Policy Briefing (www.korea.kr).
+This research uses KOGL Type 0 and Type 1 material from the Korea Policy Briefing (www.korea.kr) and National Assembly minutes (record.assembly.go.kr, KOGL Type 1). Synthetic handwriting uses fonts under the SIL Open Font License (Nanum Pen Script and others from google/fonts).
