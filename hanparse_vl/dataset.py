@@ -123,6 +123,29 @@ def block_markdown(doc) -> list[str]:
     return out
 
 
+def _canon_pos(s: str) -> list[int]:
+    """canon(s) 의 글자마다 원문 위치."""
+    return [i for i, ch in enumerate(s) if canon(ch)]
+
+
+def trim_to_page(s: str, pt: str, w: int = 20, min_cut: int = 8) -> str:
+    """쪽을 넘어가는 문단에서 이 쪽 글자층(canon 된 pt)에 없는 앞뒤 부분을 잘라 낸다.
+    w 글자 창(같은 법률 이름이 쪽 안에 되풀이돼도 헷갈리지 않을 길이)이 처음·마지막으로 글자층에 나오는 곳을 경계로 삼고, min_cut 글자 미만 차이(기호 표기 차 등)는 두다."""
+    pos = _canon_pos(s)
+    c = "".join(s[i] for i in pos)
+    if len(c) < 2 * w or c in pt:
+        return s
+    k = next((k for k in range(len(c) - w + 1) if c[k:k + w] in pt), None)
+    j = next((j for j in range(len(c), w - 1, -1) if c[j - w:j] in pt), None)
+    if k is None or j is None or j <= k:
+        return s
+    k = k if k >= min_cut else 0
+    j = j if len(c) - j >= min_cut else len(c)
+    if k == 0 and j == len(c):
+        return s
+    return s[pos[k]:pos[j - 1] + 1].strip()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--raw", default="data/raw")
@@ -180,6 +203,7 @@ def main() -> None:
             if p in unsafe or not all(ok(r) for r in rs):
                 continue
             items = []  # (상자, 채점 요소, 학습 정답 조각)
+            pt = canon(pdf[p].get_textpage().get_text_range()) if a.span_check else ""
             for r in rs:
                 b = blocks[r["idx"]]
                 if b["type"] != "table" and PAGE_NO.match(mds[r["idx"]] or "-"):
@@ -194,9 +218,10 @@ def main() -> None:
                         el["desc"] = desc; md = f"{md}\n\n<desc>{desc}</desc>"; stats[sp]["descs"] += 1
                 else:
                     el = {"type": "para", "text": b["text"]}
+                    if a.span_check:  # 쪽을 넘어가는 문단은 이 쪽에 보이는 부분만
+                        el["text"], md = trim_to_page(b["text"], pt), trim_to_page(md, pt)
                 items.append((r["bbox"][str(p)], el, md))
             if a.span_check:  # 마지막 확인: 쪽 정답 글이 그 쪽 PDF 글자층과 맞아야 한다(되풀이 명단이 엉뚱한 쪽에 붙는 경우 등)
-                pt = canon(pdf[p].get_textpage().get_text_range())
                 gt = canon("".join(e["text"] if e["type"] == "para" else "".join(c["text"] for c in e["cells"])
                                    for _, e, _ in items))
                 if 1 - Levenshtein.distance(gt, pt) / max(len(gt), len(pt), 1) < 0.9:

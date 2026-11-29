@@ -79,12 +79,14 @@ uv run --with matplotlib python -m hanparse_vl.charts
 # 3-3) 2단 문서(국회 회의록)와 손글씨 합성(글꼴은 google/fonts 의 OFL 손글씨체를 data/fonts 에)
 uv run python -m hanparse_vl.assembly --per-term 24
 uv run python -m hanparse_vl.align --raw data/raw_asm
-uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check
+uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check   # 쪽을 넘는 문단은 그 쪽에 보이는 부분만
 uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts
 
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60
+uv run python -m hanparse_vl.bench build-gt --ds data/ds_asm --split test --name asm --sample 39   # 2단 회의록 39쪽(13문서)
+uv run python -m hanparse_vl.bench build-gt --ds data/hw --split val --name hw                    # 손글씨 합성 60쪽
 
 # 5) 원본 모델 기준선(Ollama) → 채점
 ollama pull qwen3.5:4b-q8_0

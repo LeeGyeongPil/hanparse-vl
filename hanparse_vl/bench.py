@@ -2,7 +2,7 @@
 
   uv run python -m hanparse_vl.bench build-gt --ds data/ds [--split test]          평가 분할 전체 → gt.json
   uv run python -m hanparse_vl.bench build-gt --ds data/ds --split val --dev 60    고정 dev 표본(표·그림·글 각 20쪽) → gt_dev.json
-  uv run python -m hanparse_vl.bench build-gt --ds data/ds_asm --split test --name asm   다른 데이터셋의 평가 분할 → gt_asm.json
+  uv run python -m hanparse_vl.bench build-gt --ds data/ds_asm --split test --name asm [--sample 40]  다른 데이터셋의 평가 분할 → gt_asm.json
   uv run python -m hanparse_vl.bench run --model qwen3.5:4b-q8_0 [--set dev]       Ollama 로 쪽마다 pred/<model>/<page>.md (이어하기)
   uv run python -m hanparse_vl.bench score --model ... [--set dev]                 글자 1-CER, 표 TEDS, 읽기 순서(Kendall τ)
 
@@ -79,7 +79,7 @@ def page_kind(r: dict) -> str:
     return "figure" if r.get("image_area", 0) >= 0.02 else "text"
 
 
-def build_gt_from_ds(ds: Path, split: str, dev: int = 0, name: str = "") -> None:
+def build_gt_from_ds(ds: Path, split: str, dev: int = 0, name: str = "", sample: int = 0) -> None:
     """데이터셋 분할을 평가 세트로 쓴다. dev>0 이면 세 층(표·그림·글)에서 같은 수씩, 문서를 돌아가며 고른
     고정 표본만 쓴다(반복 실험용; 쪽 id 해시 순서라 다시 만들어도 같다)."""
     BL.mkdir(parents=True, exist_ok=True)
@@ -96,6 +96,16 @@ def build_gt_from_ds(ds: Path, split: str, dev: int = 0, name: str = "") -> None
                     continue
                 chosen.append(r); docs.add(r["doc"])
         rows = chosen
+    elif sample:  # 층 없이 문서를 돌아가며 고른 고정 표본(쪽 id 해시 순서)
+        rows.sort(key=lambda r: hashlib.sha1(r["id"].encode()).hexdigest())
+        by_doc: dict[str, list] = {}
+        for r in rows:
+            by_doc.setdefault(r["doc"], []).append(r)
+        queues, rows = list(by_doc.values()), []
+        while len(rows) < sample and any(queues):
+            for q in queues:
+                if q and len(rows) < sample:
+                    rows.append(q.pop(0))
     gt = [{"id": r["id"], "doc": r["doc"], "page": r["page"], "image": str((ds / r["image"]).resolve()),
            "image_area": r.get("image_area", 0.0), "kind": page_kind(r), "elements": r["elements"]} for r in rows]
     name = name or ("dev" if dev else split)
@@ -406,6 +416,7 @@ def main() -> None:
     b.add_argument("--split", default="test")
     b.add_argument("--dev", type=int, default=0, help="0 이 아니면 이 쪽 수의 층화 고정 표본만(이름 dev)")
     b.add_argument("--name", default="", help="평가 세트 이름(gt_<이름>.json). 비우면 dev 또는 분할 이름")
+    b.add_argument("--sample", type=int, default=0, help="0 이 아니면 문서를 돌아가며 고른 이 쪽 수의 고정 표본만")
     r = sp.add_parser("run"); r.add_argument("--model", required=True); r.add_argument("--host", default="http://localhost:11434")
     r.add_argument("--think", action="store_true")
     s = sp.add_parser("score"); s.add_argument("--model", required=True)
@@ -413,7 +424,7 @@ def main() -> None:
         x.add_argument("--tag", default="", help="같은 모델의 다른 실행(프롬프트·어댑터 등)을 pred/<model>__<tag> 에 따로 둔다")
         x.add_argument("--set", default="test", help="평가 세트: test(gt.json) 또는 dev(gt_dev.json)")
     a = ap.parse_args()
-    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split, a.dev, a.name)
+    if a.cmd == "build-gt": build_gt_from_ds(Path(a.ds), a.split, a.dev, a.name, a.sample)
     elif a.cmd == "run": run(a.model, a.host, a.think, a.tag, a.set)
     else: score(a.model, a.tag, a.set)
 
