@@ -8,6 +8,8 @@
 - 글: 보도자료(data/ds)와 국회 회의록(data/ds_asm) 문단에서 고른다. 원래 문서 분할을 따라 평가 문서의 글은 학습에 쓰지 않는다.
 - 모양: 연한 색 편지지 + 가장자리 도형 + 줄(실선·점선) + 가끔 인쇄체 제목, 글자마다 크기·기준선·기울기를 흔들고,
   잉크 색·흐림·잡음·JPEG 압축을 무작위로. 글꼴에 없는 글자가 있는 줄은 다른 글꼴로 바꾼다.
+- 사진 모양(D-021, --photo 비율): 공개 손글씨 평가 자료에는 종이를 찍은 사진이 섞여 있어, 책상 바탕 위에 놓고 원근으로
+  기울이고 조명 기울기·그림자·흰 균형을 흔든다(정답은 그대로).
 - 정답: 줄마다 한 줄씩(제목이 있으면 첫 줄). 출력: <out>/{train,val}.jsonl, <out>/img/
 """
 from __future__ import annotations
@@ -62,8 +64,47 @@ def covers(cmap: set[int], s: str) -> bool:
     return all(ord(c) in cmap or c.isspace() for c in s)
 
 
+DESK = [(120, 92, 70), (160, 130, 100), (90, 90, 95), (200, 195, 185), (60, 55, 50), (230, 225, 215)]
+
+
+def _persp_coeffs(src, dst):
+    """PIL PERSPECTIVE 변환 계수(출력 좌표 dst → 입력 좌표 src)."""
+    import numpy as np
+    A, b = [], []
+    for (x, y), (u, v) in zip(dst, src):
+        A += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+        b += [u, v]
+    return np.linalg.solve(np.array(A, float), np.array(b, float)).tolist()
+
+
+def photo(im: Image.Image, rng: random.Random) -> Image.Image:
+    """종이를 휴대폰으로 찍은 모양: 책상 바탕 위에 놓고, 원근으로 기울이고, 조명 기울기·그림자를 준다."""
+    import numpy as np
+    W, H = im.size
+    mw, mh = int(W * rng.uniform(0.04, 0.12)), int(H * rng.uniform(0.04, 0.12))
+    CW, CH = W + 2 * mw, H + 2 * mh
+    dc = rng.choice(DESK)
+    desk = np.full((CH, CW, 3), dc, np.float32) + np.random.default_rng(rng.randint(0, 2**31)).normal(0, 6, (CH, CW, 1))
+    canvas = Image.fromarray(np.clip(desk, 0, 255).astype("uint8"))
+    canvas.paste(im, (mw, mh))
+    j = lambda a: rng.uniform(-a, a)
+    dst = [(mw + j(0.06 * W), mh + j(0.05 * H)), (mw + W + j(0.06 * W), mh + j(0.05 * H)),
+           (mw + W + j(0.06 * W), mh + H + j(0.05 * H)), (mw + j(0.06 * W), mh + H + j(0.05 * H))]
+    src = [(mw, mh), (mw + W, mh), (mw + W, mh + H), (mw, mh + H)]
+    out = canvas.transform((CW, CH), Image.PERSPECTIVE, _persp_coeffs(src, dst), Image.BICUBIC, fillcolor=dc)
+    a = np.asarray(out, np.float32)
+    gx, gy = np.meshgrid(np.linspace(0, 1, CW), np.linspace(0, 1, CH))
+    ang = rng.uniform(0, 2 * np.pi)
+    light = 1 + rng.uniform(0.1, 0.3) * (np.cos(ang) * (gx - 0.5) + np.sin(ang) * (gy - 0.5))
+    if rng.random() < 0.5:  # 손·폰 그림자
+        cx, cy, r = rng.uniform(0, 1), rng.uniform(0, 1), rng.uniform(0.2, 0.5)
+        light *= 1 - rng.uniform(0.15, 0.35) * np.exp(-(((gx - cx) ** 2 + (gy - cy) ** 2) / (r * r)))
+    a = a * light[..., None] * rng.uniform(0.85, 1.0) + np.array([rng.uniform(-8, 8)] * 3)  # 흰 균형 흔들기
+    return Image.fromarray(np.clip(a, 0, 255).astype("uint8"))
+
+
 def render_page(lines_src: list[str], fonts: list[tuple[Path, set[int]]], sans: Path | None,
-                rng: random.Random) -> tuple[Image.Image, list[str]]:
+                rng: random.Random, photo_p: float = 0.0) -> tuple[Image.Image, list[str]]:
     W, H = rng.choice([(1000, 1400), (1100, 1500), (900, 1300)])
     paper = rng.choice(PAPER)
     im = Image.new("RGB", (W, H), paper)
@@ -128,6 +169,8 @@ def render_page(lines_src: list[str], fonts: list[tuple[Path, set[int]]], sans: 
         out_lines.append(ln)
         y += pitch
     im = im.rotate(rng.uniform(-1.5, 1.5), resample=Image.BICUBIC, fillcolor=paper)
+    if rng.random() < photo_p:
+        im = photo(im, rng); W, H = im.size
     if rng.random() < 0.7:
         im = im.filter(ImageFilter.GaussianBlur(rng.uniform(0.2, 0.9)))
     w = rng.choice([640, 800, 1000, W])
@@ -146,6 +189,7 @@ def main() -> None:
     ap.add_argument("--out", default="data/hw")
     ap.add_argument("--train", type=int, default=600)
     ap.add_argument("--val", type=int, default=60)
+    ap.add_argument("--photo", type=float, default=0.5, help="휴대폰 사진 모양(책상·원근·조명)으로 만들 비율")
     a = ap.parse_args()
     fonts = []
     for p in sorted(Path(a.fonts).glob("*.ttf")):
@@ -159,7 +203,7 @@ def main() -> None:
             for i in range(n):
                 pid = f"hw_{split}_{i:05d}"
                 rng = random.Random(int(hashlib.sha1(pid.encode()).hexdigest(), 16))
-                im, lines = render_page(src, fonts, sans, rng)
+                im, lines = render_page(src, fonts, sans, rng, a.photo)
                 im.save(out / "img" / f"{pid}.jpg", quality=95)
                 im.close()
                 text = "\n".join(lines)
