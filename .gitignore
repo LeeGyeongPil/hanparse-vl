@@ -12,3 +12,5 @@ data/sft
 data/sft_v*
 runs/
 data/charts
+data/koocr
+data/koocr_exclude.txt

@@ -105,11 +105,15 @@ def main() -> None:
     ap.add_argument("--target", type=int, default=50)
     ap.add_argument("--out", default="data/raw")
     ap.add_argument("--max-pages", type=int, default=30)
+    ap.add_argument("--exclude", default="data/koocr_exclude.txt",
+                    help="받지 않을 문서 번호 목록(평가 전용 벤치마크의 원문서, koocr.py exclude 로 만든다)")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     have = {p.name for p in out.iterdir() if (p / "meta.json").exists()}
     sk = out / "_skipped.txt"
     skipped = {l.split("\t")[0] for l in sk.read_text().splitlines()} if sk.exists() else set()
+    ex = Path(a.exclude)
+    skipped |= set(ex.read_text().split()) if ex.exists() else set()  # 벤치마크 원문서는 학습에 섞지 않는다
     if a.refresh_license:
         refresh_license(out); return
     if a.manifest:
