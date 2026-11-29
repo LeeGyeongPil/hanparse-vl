@@ -22,6 +22,7 @@ from .describe import DESC, fact_score
 
 BL = Path("data/bench")
 WS = re.compile(r"\s+")
+PUA = re.compile("[\ue000-\uf8ff\U000f0000-\U0010ffff]")  # HWP 글꼴 전용 기호(사용자 정의 영역): 이미지로는 코드값을 알 수 없다
 
 _RULES = (
     "이 문서 쪽 이미지를 그대로 옮겨 적어라. 규칙:\n"
@@ -199,8 +200,9 @@ SYM = re.compile(r"[#*`|>\-_~]")
 
 
 def canon(s: str) -> str:
-    """정답·예측에 똑같이 적용: 공백 제거 + Markdown 과 겹치는 기호 제거(각주 *·대시 등은 양쪽에서 같이 빠진다)."""
-    return WS.sub("", SYM.sub("", s))
+    """정답·예측에 똑같이 적용: 공백 제거 + Markdown 과 겹치는 기호 제거(각주 *·대시 등은 양쪽에서 같이 빠진다)
+    + 사용자 정의 영역 글자 제거."""
+    return WS.sub("", SYM.sub("", PUA.sub("", s)))
 
 
 def plain(md: str) -> str:
