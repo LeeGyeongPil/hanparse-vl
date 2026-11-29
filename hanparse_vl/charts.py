@@ -8,7 +8,7 @@
   한국어 범주 어휘로 만든 합성 표(--synth 개)로 늘린다.
 - 차트 종류: 세로·가로 막대, 묶은 막대, 누적 막대, 꺾은선, 원. 글꼴·색·크기·값 표시·격자·범례 위치를 무작위로
   (차트 id 해시 시드라 다시 만들어도 같다).
-- 정답 형식: `<figure>\\n제목\\n<table>…</table>\\n</figure>` — 첫 행은 [구분, 계열…], 이후 [범주, 값…].
+- 정답 형식: `<figure>\\n제목\\n<table>…</table>\\n</figure>` + `<desc>수치 설명</desc>` — 첫 행은 [구분, 계열…], 이후 [범주, 값…].
 - 출력: <out>/{train,val,test}.jsonl, <out>/img/<id>.png, 평가 세트 data/bench/gt_chart.json(--set chart)
 """
 from __future__ import annotations
@@ -17,6 +17,7 @@ import argparse, hashlib, html, json, random, re
 from pathlib import Path
 
 NUM = re.compile(r"[-+△▲▼]?\d[\d,]*(?:\.\d+)?")
+SUFFIX = re.compile(r"\d\s*(%p|%|원|명|건|개소|개|억원|조원|만원|천원|억|조|만|천|배|톤|포인트|곳|가구|호|회|점|시간|분|㎡|ha|km|kg)\s*$")
 UNIT = re.compile(r"[\d.,\s%()△▲▼+\-~]|%p|원|명|건|개소|개|억|조|만|천|배|톤|포인트|곳|가구|호|회|년|월|일|시간|분|㎡|ha|km|kg|t|p")
 FONTS = ["Apple SD Gothic Neo", "AppleGothic", "AppleMyungjo", "Noto Sans Korean", "Pretendard", "NanumGothic", "Noto Sans CJK KR"]
 PALETTES = [
@@ -78,17 +79,19 @@ def _from_grid(g: list[list[str]]) -> dict | None:
     cats = [r[0] for r in g[h:]]
     if len(cats) < 2 or len(cats) > 15 or not all(cats) or len(set(cats)) != len(cats):
         return None
-    series = []
+    series, units = [], []
     for j in range(1, C):
         vals = [num(r[j]) for r in g[h:]]
         if all(v is not None for v in vals):
             name = " ".join(dict.fromkeys(g[i][j] for i in range(h) if g[i][j])) or f"계열{j}"
             series.append([name, vals])
+            tails = {SUFFIX.search(r[j]).group(1) if SUFFIX.search(r[j]) else "" for r in g[h:]}
+            units.append(tails.pop() if len(tails) == 1 else "")  # 모든 칸이 같은 단위(점·%·명 등)면 설명에 쓴다
     names = [s[0] for s in series]
     if not series or len(set(names)) != len(names):
         return None
     return {"corner": " ".join(dict.fromkeys(g[i][0] for i in range(h) if g[i][0])) or "구분",
-            "cats": cats, "series": series}
+            "cats": cats, "series": series, "units": units}
 
 
 def chart_data(e: dict) -> dict | None:
@@ -113,7 +116,10 @@ def same_scale(d: dict, k: int) -> dict | None:
     keep = [i for i in range(len(d["cats"])) if max(abs(s[1][i]) for s in series) >= top / 30]
     if len(keep) < 2:
         return None
-    return {**d, "cats": [d["cats"][i] for i in keep], "series": [[n, [v[i] for i in keep]] for n, v in series]}
+    units = d.get("units") or [""] * len(d["series"])
+    kept_units = [units[d["series"].index(x)] for x in series]
+    return {**d, "cats": [d["cats"][i] for i in keep], "series": [[n, [v[i] for i in keep]] for n, v in series],
+            "units": kept_units}
 
 
 # ---------------- 그리기 ----------------
@@ -207,7 +213,10 @@ def target(title: str, corner: str, cats: list, series: list, dec: int) -> str:
     head = "<tr>" + "".join(f"<th>{esc(t)}</th>" for t in [corner] + [s[0] for s in series]) + "</tr>"
     body = "".join("<tr>" + f"<td>{esc(c)}</td>" + "".join(f"<td>{fmt(s[1][i], dec)}</td>" for s in series) + "</tr>"
                    for i, c in enumerate(cats))
-    return "<figure>\n" + (f"{title}\n" if title else "") + f"<table>{head}{body}</table>\n</figure>"
+    from .describe import describe_data
+    desc = describe_data({"cats": cats, "series": series}, title)
+    return ("<figure>\n" + (f"{title}\n" if title else "") + f"<table>{head}{body}</table>\n</figure>"
+            + f"\n\n<desc>{desc}</desc>")
 
 
 def synth_spec(rng: random.Random) -> dict:

@@ -9,6 +9,6 @@ __pycache__/
 .DS_Store
 data/ds
 data/sft
-data/sft_v3
+data/sft_v*
 runs/
 data/charts

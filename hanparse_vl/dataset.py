@@ -11,6 +11,7 @@
 - 그림 자리(D-006): PDF 이미지 객체(쪽 넓이 1% 이상)마다 정답에 `<figure></figure>` 블록을 둔다.
   HWPX 에는 이미지 속 글자가 없으므로, 모델은 그 자리를 그림 블록으로 내고 채점은 그림 블록 안을 글자 비교에서 뺀다.
   위치: 그림 중심이 어떤 블록 상자 안이면 그 블록 뒤, 아니면 위쪽 끝이 그림보다 아래인 첫 블록 앞.
+- 숫자 데이터 표 뒤에는 수치로 만든 설명 `<desc>…</desc>` 를 붙인다(describe.py, D-013a).
 - 출력: <out>/{train,val,test}.jsonl, <out>/img/<쪽 id>.png, <out>/stats.json
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ from hwpdown.render.tables import to_html
 from .align import hwp_blocks
 from .bench import is_layout
 from .collect import ALLOWED
+from .describe import describe_table
 
 PAGE_NO = re.compile(r"^[\d\s\-–—]+$")  # 쪽 번호 글상자("- 1 -", "2 - 1")는 화면과 달라 쓰지 않는다
 SPLITS = {**{k: "train" for k in range(8)}, 8: "val", 9: "test"}
@@ -132,7 +134,7 @@ def main() -> None:
     sim = {(d, i): s for d, i, _t, _l, _p, s in purity}
     summary = {d["doc"]: d for d in json.load(open(raw / "summary.json"))["docs"] if "error" not in d}
     files = {s: open(out / f"{s}.jsonl", "w") for s in ("train", "val", "test")}
-    stats = {s: {"docs": 0, "pages": 0, "data_tables": 0, "layout_boxes": 0, "figures": 0} for s in files}
+    stats = {s: {"docs": 0, "pages": 0, "data_tables": 0, "layout_boxes": 0, "figures": 0, "descs": 0} for s in files}
     for d in sorted(p for p in raw.iterdir() if (p / "align.json").exists()):
         if summary.get(d.name, {}).get("block_cov") != 1.0:
             continue
@@ -160,13 +162,17 @@ def main() -> None:
                 b = blocks[r["idx"]]
                 if b["type"] != "table" and PAGE_NO.match(mds[r["idx"]] or "-"):
                     continue
+                md = mds[r["idx"]]
                 if b["type"] == "table":
                     el = {"type": "table", "rows": b["rows"], "cols": b["cols"], "cells": b["cells"]}
                     el["layout"] = is_layout(el)
                     stats[sp]["layout_boxes" if el["layout"] else "data_tables"] += 1
+                    desc = "" if el["layout"] else describe_table(el)
+                    if desc:  # 숫자 데이터 표 바로 뒤 설명(D-013a)
+                        el["desc"] = desc; md = f"{md}\n\n<desc>{desc}</desc>"; stats[sp]["descs"] += 1
                 else:
                     el = {"type": "para", "text": b["text"]}
-                items.append((r["bbox"][str(p)], el, mds[r["idx"]]))
+                items.append((r["bbox"][str(p)], el, md))
             figs, area = page_figures(pdf[p])
             for k, at in sorted(zip(range(len(figs)), place_figures([x[0] for x in items], figs)),
                                 key=lambda x: (x[1], x[0]), reverse=True):

@@ -16,6 +16,8 @@ from pathlib import Path
 from rapidfuzz import fuzz
 from rapidfuzz.distance import Levenshtein
 
+from .describe import DESC, fact_score
+
 
 BL = Path("data/bench")
 WS = re.compile(r"\s+")
@@ -25,7 +27,8 @@ _RULES = (
     "1. 보이는 글자를 빠짐없이, 사람이 읽는 순서대로 Markdown 으로 쓴다(다단이면 왼쪽 단을 끝까지 읽은 뒤 오른쪽 단).\n"
     "2. 표는 반드시 HTML <table> 로 쓰고, 병합된 칸은 rowspan/colspan 으로 표시한다.\n"
 )
-# 지시문 판(학습과 실행은 같은 판을 써야 한다). v2: 그림 속 글자(D-010), v3: + 차트는 제목과 수치 표(D-012a)
+# 지시문 판(학습과 실행은 같은 판을 써야 한다). v2: 그림 속 글자(D-010), v3: + 차트는 제목과 수치 표(D-012a),
+# v4: + 데이터 표·차트 뒤 <desc> 설명(D-013a)
 PROMPTS = {
     "v2": _RULES + (
         "3. 사진·그림·차트·포스터 같은 이미지 영역은 <figure> 와 </figure> 사이 한 블록으로 감싸고, "
@@ -37,6 +40,14 @@ PROMPTS = {
         "4. 차트(막대·꺾은선·원 등)는 <figure> 블록 안에 제목을 한 줄로 쓰고, 그래프의 수치를 HTML <table> 로 옮긴다"
         "(첫 행은 구분과 계열 이름, 이후 행은 범주와 값).\n"
         "5. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."),
+    "v4": _RULES + (
+        "3. 사진·그림·포스터 같은 이미지 영역은 <figure> 와 </figure> 사이 한 블록으로 감싸고, "
+        "이미지 속 글자는 그 블록 안에 읽는 순서대로 옮겨 적는다(글자가 없으면 빈 블록).\n"
+        "4. 차트(막대·꺾은선·원 등)는 <figure> 블록 안에 제목을 한 줄로 쓰고, 그래프의 수치를 HTML <table> 로 옮긴다"
+        "(첫 행은 구분과 계열 이름, 이후 행은 범주와 값).\n"
+        "5. 숫자로 된 데이터 표와 차트 바로 뒤에는 <desc> 와 </desc> 사이에 가장 큰 값·가장 작은 값·증감 같은 "
+        "핵심을 한두 문장으로 설명한다. 보이는 수치만 쓴다.\n"
+        "6. 그 밖의 설명·요약·인사말을 덧붙이지 말고 옮긴 내용만 출력한다."),
 }
 PROMPT_DEFAULT = "v2"
 PROMPT = PROMPTS[PROMPT_DEFAULT]
@@ -308,11 +319,15 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         f = pdir / f"{pg['id']}.md"
         if not f.exists():
             continue
-        raw = f.read_text()
+        raw_all = f.read_text()
+        n_desc, claims, claims_ok = fact_score(raw_all, pg["elements"])  # 설명 사실 정확도(D-013)
+        want_desc = sum(bool(e.get("desc")) for e in pg["elements"]) + sum(e["type"] == "chart" for e in pg["elements"])
+        dfields = {"descs": n_desc, "want_descs": want_desc, "claims": claims, "claims_ok": claims_ok}
+        raw = DESC.sub("", raw_all)  # 설명은 전사 채점에서 뺀다
         charts = [e for e in pg["elements"] if e["type"] == "chart"]
         if charts:  # 차트 세트: 수치 일치만 본다
             per.append({"id": pg["id"], "chart": round(chart_score(raw, charts[0]), 4), "kind": charts[0]["kind"],
-                        "labels": charts[0]["labels"]})
+                        "labels": charts[0]["labels"], **dfields})
             continue
         n_fig = len(FIG.findall(raw))
         md = md_tables_to_html(FIG.sub("", raw))
@@ -350,11 +365,16 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         per.append({"id": pg["id"], "text": round(text_score, 4), "tables": tscores, "order_tau": tau,
                     "n_tables": len(tscores), "pred_tables": len(preds), "image_area": pg.get("image_area", 0.0),
                     "figures": sum(e["type"] == "figure" for e in pg["elements"]), "pred_figures": n_fig,
-                    "fig_text": None if fig_score is None else round(fig_score, 4), "all_text": round(all_score, 4)})
+                    "fig_text": None if fig_score is None else round(fig_score, 4), "all_text": round(all_score, 4),
+                    **dfields})
     def mean(xs):
         xs = [x for x in xs if x is not None]; return round(sum(xs) / len(xs), 4) if xs else None
+    claims = sum(p["claims"] for p in per)
+    desc_agg = {"desc_wanted": sum(p["want_descs"] for p in per), "desc_written": sum(p["descs"] for p in per),
+                "desc_claims": claims,
+                "desc_fact_acc": round(sum(p["claims_ok"] for p in per) / claims, 4) if claims else None}
     if per and "chart" in per[0]:
-        agg = {"model": model, "pages": len(per), "chart_value_acc": mean([p["chart"] for p in per]),
+        agg = {"model": model, "pages": len(per), "chart_value_acc": mean([p["chart"] for p in per]), **desc_agg,
                "with_labels": mean([p["chart"] for p in per if p["labels"]]),
                "without_labels": mean([p["chart"] for p in per if not p["labels"]]),
                "by_kind": {k: mean([p["chart"] for p in per if p["kind"] == k]) for k in sorted({p["kind"] for p in per})}}
@@ -372,7 +392,7 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
            # 그림 속 글자는 OCR 가짜 정답 기준(D-010). all = 본문 + 그림 글자 전체
            "fig_text_pages": sum(p.get("fig_text") is not None for p in per),
            "fig_text_1mCER": mean([p.get("fig_text") for p in per]),
-           "all_text_1mCER": mean([p["all_text"] for p in per])}
+           "all_text_1mCER": mean([p["all_text"] for p in per]), **desc_agg}
     json.dump({"agg": agg, "pages": per}, open(pdir / ("_score.json" if gset == "test" else f"_score_{gset}.json"), "w"), ensure_ascii=False, indent=1)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
 
