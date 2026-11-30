@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse, hashlib, json, re, subprocess
 from pathlib import Path
 
-from .bench import BL, gt_file, pred_dir
+from .bench import BL, expand_tables, gt_file, pred_dir
 from .describe import DESC
 
 ROOT = Path("data/koocr")
@@ -47,7 +47,7 @@ def build_gt(root: Path, per_slice: int, slices: list[str] | None = None, name: 
 
 
 def submission_text(md: str) -> str:
-    return FIG_TAG.sub("\n", DESC.sub("", md)).strip()
+    return FIG_TAG.sub("\n", expand_tables(DESC.sub("", md))).strip()
 
 
 def score(tag: str, gset: str, python: str, root: Path) -> None:

@@ -160,19 +160,66 @@ def run(model: str, host: str, think: bool, tag: str = "", gset: str = "test") -
 
 
 # ---------------- 채점 ----------------
+TABLE_BLOCK = re.compile(r"<table\b.*?</table>", re.S | re.I)
+
+
+def compact_tables(md: str) -> str:
+    """표 안의 생략 가능한 닫는 태그(</td>·</th>·</tr>)와 태그 사이 공백을 뺀다. 행마다 줄바꿈은 남긴다(되풀이 감지용).
+    HTML5 에서 같은 표를 뜻하고, 표 토큰이 약 30% 준다(사용자 제안 시험, D-023)."""
+    def one(m):
+        t = re.sub(r"</t[dhr]>", "", re.sub(r">\s+<", "><", m.group(0)), flags=re.I)
+        return re.sub(r"<tr\b", "\n<tr", t, flags=re.I)
+    return TABLE_BLOCK.sub(one, md)
+
+
+def expand_tables(md: str) -> str:
+    """compact_tables 로 줄인 표에 닫는 태그를 되돌린다. 이미 닫힌 표는 그대로다."""
+    def one(m):
+        out, cell, row = [], None, False
+        for tok in re.split(r"(</?(?:table|tr|td|th)\b[^>]*>)", m.group(0), flags=re.I):
+            low = tok.lower()
+            name = re.match(r"</?(table|tr|td|th)\b", low)
+            if name:
+                end, tag = low.startswith("</"), name.group(1)
+                if cell and (tag in ("td", "th", "tr", "table")):
+                    if not (end and tag == cell):
+                        out.append(f"</{cell}>")
+                    cell = None
+                    if end and tag in ("td", "th"):
+                        out.append(tok); continue
+                if row and (tag == "tr" or tag == "table"):
+                    if not (end and tag == "tr"):
+                        out.append("</tr>")
+                    row = False
+                    if end and tag == "tr":
+                        out.append(tok); continue
+                if end and tag in ("td", "th", "tr"):
+                    continue  # 짝 없는 닫는 태그는 버린다
+                if not end and tag == "tr": row = True
+                if not end and tag in ("td", "th"): cell = tag
+            out.append(tok)
+        return "".join(out)
+    return TABLE_BLOCK.sub(one, md)
+
+
 class TableParser(HTMLParser):
-    """HTML <table> 들을 [[(text, rowspan, colspan), ...] 행...] 으로."""
+    """HTML <table> 들을 [[(text, rowspan, colspan), ...] 행...] 으로. 닫는 태그가 생략된 칸·행도 읽는다."""
     def __init__(self):
         super().__init__(); self.tables, self.row, self.cell, self.span = [], None, None, (1, 1)
+    def _close_cell(self):
+        if self.cell is not None and self.row is not None:
+            self.row.append((canon("".join(self.cell)), *self.span))
+        self.cell = None
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        if tag == "table": self.tables.append([])
+        if tag in ("table", "tr", "td", "th"): self._close_cell()
+        if tag == "table": self.tables.append([]); self.row = None
         elif tag == "tr" and self.tables: self.row = []; self.tables[-1].append(self.row)
         elif tag in ("td", "th") and self.row is not None:
             self.cell = []; self.span = (int(a.get("rowspan", 1) or 1), int(a.get("colspan", 1) or 1))
     def handle_endtag(self, tag):
-        if tag in ("td", "th") and self.cell is not None and self.row is not None:
-            self.row.append((canon("".join(self.cell)), *self.span)); self.cell = None
+        if tag in ("td", "th", "tr", "table"): self._close_cell()
+        if tag in ("tr", "table"): self.row = None
     def handle_data(self, data):
         if self.cell is not None: self.cell.append(data)
 

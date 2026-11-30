@@ -98,3 +98,15 @@ def test_para_positions_still_catches_column_swap():
     pos = para_positions(left + right, "".join(right + left))  # 오른쪽 단을 먼저 읽음
     ps = [p for _, p in pos]
     assert len(ps) == 10 and ps[:5] > ps[5:] and min(ps[:5]) > max(ps[5:])
+
+
+def test_compact_tables_round_trip_keeps_structure():
+    from hanparse_vl.bench import TableParser, compact_tables, expand_tables
+    full = '<table>\n<tr><th rowspan="2">A</th><th>B<br>b</th></tr>\n<tr><td>c</td></tr>\n</table>'
+    short = compact_tables(full)
+    assert "</td>" not in short and "</tr>" not in short and short.count("\n<tr") == 2
+
+    def parse(x):
+        p = TableParser(); p.feed(x); return p.tables
+    assert parse(short) == parse(full) == parse(expand_tables(short))
+    assert expand_tables(short).replace("\n", "") == full.replace("\n", "")
