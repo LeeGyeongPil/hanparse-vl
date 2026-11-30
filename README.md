@@ -11,7 +11,7 @@
 
 기반 모델은 Qwen3.5-4B(Apache-2.0)입니다. 연구 과정과 실패까지 이 레포에 그대로 남깁니다.
 
-> **상태:** 연구 진행 중이며, 아직 공개 모델은 없습니다. 진행 기록은 [research/LOG.md](research/LOG.md)에 있습니다.
+> **상태:** 연구 진행 중이며, 아직 공개 모델은 없습니다. 진행 기록은 [research/LOG.md](research/LOG.md)에 있습니다. 미세조정을 처음 보는 분은 [docs/fine-tuning-guide.md](docs/fine-tuning-guide.md)에서 전체 과정과 이유를 먼저 보세요.
 
 ## 왜 만드나
 

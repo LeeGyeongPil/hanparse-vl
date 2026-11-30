@@ -10,7 +10,7 @@ hanparse-vl is an open research project. The goal is to fine-tune **one small vi
 
 The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included, is logged in this repository.
 
-> **Status:** research in progress. No model has been released yet. Progress log: [research/LOG.md](research/LOG.md) (Korean).
+> **Status:** research in progress. No model has been released yet. Progress log: [research/LOG.md](research/LOG.md) (Korean). New to fine-tuning? [docs/fine-tuning-guide.md](docs/fine-tuning-guide.md) (Korean) walks through the whole process and the reasons.
 
 ## Why
 
