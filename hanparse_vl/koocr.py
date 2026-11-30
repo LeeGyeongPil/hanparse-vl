@@ -68,8 +68,10 @@ def score(tag: str, gset: str, python: str, root: Path) -> None:
     if run.returncode:
         raise SystemExit(f"score.sh failed:\n{run.stderr[-2000:]}")
     out = run.stdout
-    total = subprocess.run([env_py, str((root / "scorer" / "koocr_total_v3.py").resolve())], input=out,
-                           capture_output=True, text=True, check=True).stdout
+    tot = subprocess.run([env_py, str((root / "scorer" / "koocr_total_v3.py").resolve())], input=out,
+                         capture_output=True, text=True)
+    # 일부 분야만 고른 세트(표 분야만 등)는 종합 점수를 못 낸다: 분야별 점수는 그대로 남긴다
+    total = tot.stdout if tot.returncode == 0 else f"(total skipped: {tot.stderr.strip().splitlines()[-1:]})\n"
     (pdir / f"_koocr_{gset}.txt").write_text(out + "\n" + total)
     print(f"submitted {n}/{len(gt)} pages\n{out}\n{total}")
 
