@@ -2,6 +2,7 @@
 
   uv run --with matplotlib python -m hanparse_vl.charts [--ds data/ds] [--out data/charts] [--synth 1200]
   uv run --with matplotlib python -m hanparse_vl.charts --eval-name chart2 --per-table 8 --eval-synth 60   (평가 세트만 크게)
+  uv run --with matplotlib python -m hanparse_vl.charts --kind pie --synth 200 --val-synth 20 --out data/charts_pie  (원그래프만 더, D-024)
 
 - 원천: dataset.py 쪽 데이터의 실제 데이터 표(HWPX, 공공누리 0·1유형 보도자료). 병합 칸을 펼쳐 격자로 만들고,
   머리 행(1~2줄)과 첫 열(범주) 아래가 모두 숫자인 열을 계열로 쓴다(뒤집은 표도 시도).
@@ -179,8 +180,9 @@ def _draws(plt, np, name: str, size: int, dpi: int) -> bool:
         plt.close(fig)
 
 
-def render(spec: dict, path: Path, rng: random.Random) -> dict:
-    """spec(cats, series, title, corner) 을 무작위 양식으로 그리고, 실제로 그린 내용(종류·값 표시 여부)을 돌려준다."""
+def render(spec: dict, path: Path, rng: random.Random, force: str | None = None) -> dict:
+    """spec(cats, series, title, corner) 을 무작위 양식으로 그리고, 실제로 그린 내용(종류·값 표시 여부)을 돌려준다.
+    force: 그 종류를 그릴 수 있으면 그 종류로 그린다(난수 흐름은 그대로라 기존 차트는 바뀌지 않는다)."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -195,6 +197,8 @@ def render(spec: dict, path: Path, rng: random.Random) -> dict:
     if len(series) > 1:
         kinds += ["group", "group"] + (["stack"] if pos else [])
     kind = rng.choice(kinds)
+    if force in kinds:
+        kind = force
     if kind in ("bar", "barh", "pie"):
         series = series[:1]
     pal = rng.choice(PALETTES)
@@ -289,6 +293,60 @@ def synth_spec(rng: random.Random) -> dict:
     return {"cats": cats, "series": series, "title": title, "corner": key}
 
 
+def pie_spec(rng: random.Random) -> dict:
+    """원그래프용 합성 표: 계열 하나, 범주 3~8개. 절반은 합이 100 인 비중(%)."""
+    key = rng.choice(list(VOCAB))
+    voc = VOCAB[key]
+    n = rng.randint(3, min(len(voc), 8))
+    start = rng.randint(0, len(voc) - n) if key in ("연도", "월", "분기", "연령대") else None
+    cats = voc[start:start + n] if start is not None else rng.sample(voc, n)
+    name = rng.choice(SERIES_VOCAB)
+    if rng.random() < 0.5:
+        w = [rng.uniform(0.05, 1.0) for _ in cats]
+        vals = [round(x / sum(w) * 100, 1) for x in w]
+        vals[-1] = round(100 - sum(vals[:-1]), 1)
+        if vals[-1] <= 0:
+            vals = [round(100 / n, 1)] * (n - 1) + [round(100 - round(100 / n, 1) * (n - 1), 1)]
+        title = rng.choice(["", f"{key}별 {name} 비중(%)", f"{name} 구성비", f"{key}별 구성(%)"])
+    else:
+        mag = 10 ** rng.randint(1, 5)
+        dec = rng.choice([0, 0, 1]) if mag < 1000 else 0
+        vals = [round(max(0.1, mag * rng.uniform(0.1, 1.0)), dec) for _ in cats]
+        unit = rng.choice(UNITS)
+        title = rng.choice(["", f"{key}별 {name}{(' ' + unit) if unit else ''}", f"{name} 현황"])
+    return {"cats": cats, "series": [[name, vals]], "title": title, "corner": key}
+
+
+def kind_set(out: Path, kind: str, n_train: int, n_val: int) -> None:
+    """한 종류(지금은 원그래프)만 합성으로 더 만든다. 학습·검증 파일만, 평가 세트는 건드리지 않는다."""
+    if kind != "pie":
+        raise SystemExit("--kind 는 지금 pie 만 지원한다")
+    (out / "img").mkdir(parents=True, exist_ok=True)
+    stats = {}
+    for split, n in (("train", n_train), ("val", n_val)):
+        rows = []
+        for i in range(n):
+            cid = f"{kind}_{split}_{i:05d}"
+            rng = random.Random(int(hashlib.sha1(cid.encode()).hexdigest(), 16))
+            spec = plain_glyphs(pie_spec(rng))
+            img = out / "img" / f"{cid}.png"
+            drawn = render(spec, img, rng, force=kind)
+            if drawn["kind"] != kind:
+                img.unlink(missing_ok=True)
+                continue
+            el = {"type": "chart", "kind": kind, "labels": drawn["labels"], "title": spec["title"],
+                  "corner": spec["corner"], "cats": spec["cats"], "series": drawn["series"]}
+            rows.append({"id": cid, "doc": cid, "page": 1, "split": split, "image": f"img/{cid}.png", "image_area": 1.0,
+                         "target_md": target(spec["title"], spec["corner"], spec["cats"], drawn["series"], drawn["dec"]),
+                         "elements": [el]})
+        with open(out / f"{split}.jsonl", "w") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        stats[split] = {"charts": len(rows), "labels": sum(r["elements"][0]["labels"] for r in rows)}
+    (out / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=1))
+    print(json.dumps(stats, ensure_ascii=False))
+
+
 def jitter(spec: dict, rng: random.Random) -> dict:
     """실제 표 값을 흔든 학습용 변형(같은 자릿수 유지)."""
     dec = decimals([v for s in spec["series"] for v in s[1]])
@@ -348,7 +406,11 @@ def main() -> None:
     ap.add_argument("--per-table", type=int, default=3, help="실제 표 하나당 그릴 차트 수(학습은 값 흔들기 포함)")
     ap.add_argument("--eval-name", default="", help="평가 세트만 따로 만든다(학습·검증 파일은 건드리지 않음): gt_<이름>.json")
     ap.add_argument("--eval-synth", type=int, default=0, help="--eval-name 일 때 더할 합성 차트 수(학습과 다른 씨앗)")
+    ap.add_argument("--kind", default="", help="이 종류만 합성으로 만든다(학습 --synth 장, 검증 --val-synth 장). 지금은 pie")
+    ap.add_argument("--val-synth", type=int, default=20, help="--kind 일 때 검증 차트 수")
     a = ap.parse_args()
+    if a.kind:
+        return kind_set(Path(a.out), a.kind, a.synth, a.val_synth)
     if a.eval_name:
         return eval_set(Path(a.ds), Path(a.out), a.eval_name, a.per_table, a.eval_synth)
     ds, out = Path(a.ds), Path(a.out)

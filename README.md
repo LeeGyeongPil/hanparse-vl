@@ -84,6 +84,11 @@ uv run python -m hanparse_vl.align --raw data/raw_asm
 uv run python -m hanparse_vl.dataset --raw data/raw_asm --out data/ds_asm --span-check   # 쪽을 넘는 문단은 그 쪽에 보이는 부분만
 uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts --out data/hw2   # 절반은 휴대폰 사진 모양
 
+# 3-4) 여러 줄 머리·병합 칸 통계표 합성 쪽과 원그래프 추가(D-024), 학습 파일 v7
+uv run python -m hanparse_vl.tablesynth --out data/tsyn --train 1000 --val 40
+uv run --with matplotlib python -m hanparse_vl.charts --kind pie --synth 200 --val-synth 20 --out data/charts_pie
+uv run python -m hanparse_vl.sft --ds data/ds_fx --extra data/ds_asm data/charts data/hw2 data/tsyn data/charts_pie --prompt v4 --out data/sft_v7
+
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test
 uv run python -m hanparse_vl.bench build-gt --split val --dev 60
@@ -121,6 +126,7 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 | `hanparse_vl/loop.py` | 같은 줄 묶음이 되풀이되는 출력 감지(실행 중 멈춤)와 정리 |
 | `hanparse_vl/figtext.py` | 그림 영역을 원본 해상도로 다시 그려 macOS 내장 OCR 로 읽고, 글자 위주 그림만 그림 블록 안 가짜 정답으로 넣기. 여러 단 그림은 XY-cut 으로 단마다 읽고, 쪽 이미지에서 12px 미만 글씨는 빼며 그 때문에 30% 넘게 줄면 빈 그림으로 |
 | `hanparse_vl/charts.py` | 데이터 표(공공 통계)로 한국어 차트(막대·꺾은선·원 등)를 무작위 양식으로 그려 '차트 → 표' 학습·평가 데이터 만들기 |
+| `hanparse_vl/tablesynth.py` | 여러 줄 열 머리·대분류 rowspan·넓은 통계표 모양의 표를 무작위 구조로 그린 합성 쪽(병합 칸 경계는 항상 선으로 보이게) |
 | `hanparse_vl/describe.py` | 숫자 데이터 표·차트 뒤 `<desc>` 설명 정답(수치로만 생성)과 설명 사실 정확도 채점 |
 | `hanparse_vl/koocr.py` | KoOCR-Bench v2(평가 전용) 하네스: 평가 세트·제출 파일 변환·공식 채점, 벤치마크 원문서를 수집에서 빼는 목록 |
 | `hanparse_vl/assembly.py` | 국회 회의록(제17~21대, 2단, 공공누리 제1유형) HWP+PDF 수집. 정렬·데이터셋은 `--span-check` 로 쪽마다 PDF 글자층과 대조 |
