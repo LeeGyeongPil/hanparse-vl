@@ -57,7 +57,7 @@
 - 그림 속 글자(0.21)는 "어디까지가 그림인가"의 판단이 정답 규칙과 달라 낮게 머물러 있습니다. 글자 자체는 읽어서 그림 글자 포함 전체 점수는 0.86 입니다.
 - 원그래프 수치(0.69)는 거의 움직이지 않았습니다.
 
-다음 학습(E-015)은 E-014 결과를 분석한 뒤 정합니다. 자세한 내용은 [research/experiments.md](research/experiments.md)에 있습니다.
+다음 학습(E-015)은 긴 표·실제 관보 표·2단 문제지·인쇄 문서 사진을 더한 v8(새 데이터는 두 번씩 넣어 뽑힐 몫 약 43%)로 E-014 에서 이어 600스텝 학습합니다(D-029). 자세한 내용은 [research/experiments.md](research/experiments.md)에 있습니다.
 <!-- RESULTS:END -->
 
 ## 따라 하기
@@ -92,6 +92,15 @@ uv run --with fonttools python -m hanparse_vl.handwriting --fonts data/fonts --o
 uv run python -m hanparse_vl.tablesynth --out data/tsyn --train 1000 --val 40
 uv run --with matplotlib python -m hanparse_vl.charts --kind pie --synth 200 --val-synth 20 --out data/charts_pie
 uv run python -m hanparse_vl.sft --ds data/ds_fx --extra data/ds_asm data/charts data/hw2 data/tsyn data/charts_pie --prompt v4 --out data/sft_v7
+
+# 3-5) 긴 표·인쇄 문서 사진·실제 관보 표·2단 문제지(D-026~D-028), 학습 파일 v8(새 데이터는 두 번씩, D-029)
+uv run python -m hanparse_vl.tablesynth --long --out data/tlong --train 800 --val 40
+uv run python -m hanparse_vl.photoaug --src data/ds data/tsyn --out data/photo_print --train 600 --val 40
+uv run --extra gazette python -m hanparse_vl.gazette crawl --dates sample --out data/raw_gz
+uv run --extra gazette python -m hanparse_vl.gazette build --raw data/raw_gz --out data/gz --train 1200 --val 60
+uv run python -m hanparse_vl.examsynth --out data/exam2 --train 800 --val 40
+uv run python -m hanparse_vl.sft --ds data/ds_fx --extra data/ds_asm data/charts data/hw2 data/tsyn data/charts_pie \
+  data/tlong:2 data/gz:2 data/exam2:2 data/photo_print:2 --prompt v4 --out data/sft_v8
 
 # 4) 평가 세트 만들기: 평가 분할 전체(이정표용) + 검증 분할의 고정 dev 60쪽(반복 실험용)
 uv run python -m hanparse_vl.bench build-gt --split test

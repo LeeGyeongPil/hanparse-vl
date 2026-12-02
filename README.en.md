@@ -54,7 +54,7 @@ Synthetic tables lifted the dev tables and general tables a lot. KoOCR-Bench is 
 - Text inside figures (0.21) stays low because the model disagrees with the labels about where a figure ends. It still reads the text: the score over all text including figures is 0.86.
 - Pie chart values (0.69) barely moved.
 
-The next run (E-015) is chosen after analysing E-014. Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-015) continues from E-014 for 600 steps on v8, which adds long tables, real Official Gazette table pages, two-column question pages and photos of printed pages, each repeated twice so they make up about 43% of the draws (D-029). Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
