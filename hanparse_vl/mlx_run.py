@@ -26,6 +26,8 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="앞에서부터 이 쪽 수만(0 = 전부)")
     ap.add_argument("--prompt", default=PROMPT_DEFAULT, choices=sorted(PROMPTS), help="지시문 판(학습 때와 같은 판)")
     ap.add_argument("--no-loop-stop", action="store_true", help="되풀이 감지로 멈추지 않는다(예전 동작)")
+    ap.add_argument("--prefill-step", type=int, default=0,
+                    help="입력(쪽 이미지+지시문)을 이 토큰 수씩 나눠 처리(0 = 라이브러리 기본). 메모리가 빠듯할 때 GPU 시간 초과를 피한다")
     a = ap.parse_args()
 
     from mlx_vlm import load, stream_generate
@@ -41,7 +43,9 @@ def main() -> None:
             continue
         t0 = time.time()
         text, r, looped = "", None, False
-        gen = stream_generate(model, processor, prompt, image=[pg["image"]], max_tokens=a.max_tokens, temperature=0.0)
+        kw = {"prefill_step_size": a.prefill_step} if a.prefill_step > 0 else {}
+        gen = stream_generate(model, processor, prompt, image=[pg["image"]], max_tokens=a.max_tokens, temperature=0.0,
+                              **kw)
         try:
             for r in gen:
                 text += r.text
