@@ -3,6 +3,7 @@ from types import SimpleNamespace
 from hanparse_vl.mlx_train import (
     _eager_load,
     _first_batch_hook,
+    _limit_prep_cache,
     _patch_engine,
     _warm_params,
     _wire_memory,
@@ -42,6 +43,12 @@ class FakeMx:
     def set_wired_limit(self, n):
         self.wired = n
 
+    def set_cache_limit(self, n):
+        prev = getattr(self, "cache_limit", 30 * 2**30)
+        self.cache_limit = n
+        self.calls.append(f"cache:{n}")
+        return prev
+
 
 def test_state_file_is_evaluated_right_after_load():
     mx = FakeMx()
@@ -67,7 +74,9 @@ def test_other_files_stay_lazy():
 
 def test_wire_memory_uses_recommended_size_and_can_be_disabled():
     mx = FakeMx()
-    assert _wire_memory(mx, env={}) == 12 * 2**30
+    assert _wire_memory(mx, env={}) is None          # 기본은 끔(E-016 첫 시도 GPU 메모리 부족)
+    assert mx.wired is None
+    assert _wire_memory(mx, env={"HANPARSE_WIRED": "1"}) == 12 * 2**30
     assert mx.wired == 12 * 2**30
     mx2 = FakeMx()
     assert _wire_memory(mx2, env={"HANPARSE_WIRED": "0"}) is None
@@ -126,3 +135,29 @@ def test_patch_engine_warms_before_first_step_and_restores_batches():
     assert order == ["b1", [["sum:w"]]]
     assert task.batches is batches
     assert len(logs) == 1 and "warmed 1 arrays" in logs[0]
+
+
+def test_prep_cache_limit_default_override_and_off():
+    mx = FakeMx()
+    assert _limit_prep_cache(mx, env={}) == 30 * 2**30
+    assert mx.cache_limit == 2**30
+    assert _limit_prep_cache(mx, env={"HANPARSE_PREP_CACHE_GB": "0.5"}) == 2**30
+    assert mx.cache_limit == 2**29
+    mx2 = FakeMx()
+    assert _limit_prep_cache(mx2, env={"HANPARSE_PREP_CACHE_GB": "0"}) is None
+    assert not hasattr(mx2, "cache_limit")
+    assert _limit_prep_cache(SimpleNamespace(), env={}) is None
+
+
+def test_patch_engine_restores_cache_limit_before_warming():
+    mx = FakeMx()
+    model = SimpleNamespace(parameters=lambda: {"w": Arr("w")})
+    task = SimpleNamespace(batches=lambda dataset, train=False, seed=None: iter(["b1"]))
+
+    def orig_train(model, optimizer, train_ds, val_ds, args, task, cb=None, seed=None, **kw):
+        return next(task.batches(train_ds, train=True, seed=seed))
+
+    engine = SimpleNamespace(train=orig_train)
+    _patch_engine(engine, mx, log=lambda m: None, restore_cache=7)
+    assert engine.train(model, None, [0], None, None, task) == "b1"
+    assert mx.calls[0] == "cache:7" and mx.calls[1:] == ["sync", "clear"]
