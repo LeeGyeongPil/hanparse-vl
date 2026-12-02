@@ -18,6 +18,8 @@ dependencies = [
 mlx = ["mlx-vlm==0.8.1; sys_platform == 'darwin' and platform_machine == 'arm64'"]
 # 그림 속 글자 가짜 정답(figtext.py): macOS 내장 Vision OCR. 다른 플랫폼에서는 설치되지 않는다
 ocr = ["pyobjc-framework-Vision==13.1; sys_platform == 'darwin'"]
+# 전자관보 표 쪽 데이터(gazette.py): PDF 표 추출(pdfplumber)과 쪽 그리기·표 교차 확인(PyMuPDF)
+gazette = ["pdfplumber>=0.11", "pymupdf>=1.26,<2"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
