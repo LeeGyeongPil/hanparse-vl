@@ -34,7 +34,7 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 
 ## Results so far
 
-![60-page dev set with table labels from drawn borders: base text 0.70, tables 0.45; LoRA 300 steps 0.90, 0.71; mixed 600 steps 0.88, 0.85](docs/images/results.en.png)
+![60-page dev set with table labels from drawn borders: base text 0.70, tables 0.45; LoRA 300 steps 0.90, 0.71; mixed 600 steps 0.88, 0.85; table synthesis (E-014) 0.93, 0.91](docs/images/results.en.png)
 
 *Figure 1. Scores on the fixed 60-page dev set (20 table, 20 figure and 20 text pages). Table labels follow the borders drawn in the PDF (D-018). The dashed line is the 0.95 target.*
 
@@ -43,14 +43,17 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 | Data | Aligned 1,300 KOGL Type 0/1 press releases (HWPX+PDF) | 99.7% of blocks placed; precision: paragraphs 97.9%, tables 91.7% → 2,415 train / 329 val / 309 test pages |
 | Baseline | Qwen3.5-4B 4-bit (MLX), dev 60 pages | text 0.697, table TEDS 0.454, 44 s/page |
 | LoRA, 300 steps | rank 8 on a laptop (M3, 16 GB), about 6 hours, figure-text labels included | text 0.905, text-only pages 0.951, table TEDS 0.708, figure text 0.37 |
-| + mixed, 600 steps | resumed on 6,086 pages mixing press releases, charts, synthetic handwriting and two-column assembly minutes, about 12 hours | text-only pages **0.957**, table TEDS **0.852** (20 of 22 tables), minutes text **0.978** and reading order **0.982**, chart values 0.63 |
+| + mixed, 600 steps (E-012) | resumed on 6,086 pages mixing press releases, charts, synthetic handwriting and two-column assembly minutes, about 12 hours | text-only pages 0.957, table TEDS 0.852 (20 of 22 tables), minutes text 0.978 and reading order 0.982, chart values 0.63 |
+| + fixed charts, photo-style handwriting (E-013) | another 600 steps at a lower learning rate; tried a lighter table label format | minutes 0.985 / 0.991, handwriting 0.989, chart values 0.870, KoOCR-Bench sample total 0.770. The lighter table format dropped dev tables to 0.774 and was dropped |
+| + complex table synthesis (E-014) | back to full HTML tables, plus 1,000 synthetic pages with multi-row headers, merged cells and wide statistics tables and 200 pie charts (7,286 pages), 600 steps | text **0.932**, text-only pages **0.982**, table TEDS **0.905** (21 of 22 tables), chart values 0.890 and descriptions 0.881, KoOCR-Bench sample total **0.781** (general tables 0.608 → 0.872) |
 
-Tables and two-column pages improved a lot at 600 mixed steps. Still missing:
-- Text inside figures dropped to 0.25. The model now writes a schedule embedded as an image as a `<table>` and card-news text as body text, so it disagrees with the labels about where a figure ends. It still reads the text: the score over all text including figures is unchanged (0.83).
-- Chart values (0.63) were held back by two chart-generation bugs: line charts had no category names on the axis, and one font drew no text at some sizes. Both are fixed and charts are being re-scored.
-- Raising the learning rate again at the start of a resumed run made the midpoint (300 steps) unstable. The next run resumes at a lower learning rate.
+Synthetic tables lifted the dev tables and general tables a lot. Still missing:
+- Very wide statistics tables (KoOCR-Bench KOSTAT, 0.478): on 4 of the 60 benchmark pages (KOSTAT and gazette tables) the answer hits the 4,096-token output cap before the table ends.
+- Text inside figures (0.21) stays low because the model disagrees with the labels about where a figure ends. It still reads the text: the score over all text including figures is 0.86.
+- Pie chart values (0.69) and KoOCR-Bench handwriting (0.668) barely moved. Our synthetic handwriting scores 0.990, but that does not carry over to the benchmark.
+- KoOCR-Bench reading order dropped from 0.992 to 0.948 (exam papers and user documents).
 
-The next run (E-013) resumes from 600 steps for another 600 at a lower learning rate, on data with the fixed charts, new figure-text labels and photo-style handwriting (D-022). Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-015) is chosen after analysing E-014. Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
