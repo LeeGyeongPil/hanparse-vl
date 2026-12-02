@@ -45,14 +45,14 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 | LoRA, 300 steps | rank 8 on a laptop (M3, 16 GB), about 6 hours, figure-text labels included | text 0.905, text-only pages 0.951, table TEDS 0.708, figure text 0.37 |
 | + mixed, 600 steps (E-012) | resumed on 6,086 pages mixing press releases, charts, synthetic handwriting and two-column assembly minutes, about 12 hours | text-only pages 0.957, table TEDS 0.852 (20 of 22 tables), minutes text 0.978 and reading order 0.982, chart values 0.63 |
 | + fixed charts, photo-style handwriting (E-013) | another 600 steps at a lower learning rate; tried a lighter table label format | minutes 0.985 / 0.991, handwriting 0.989, chart values 0.870, KoOCR-Bench sample total 0.770. The lighter table format dropped dev tables to 0.774 and was dropped |
-| + complex table synthesis (E-014) | back to full HTML tables, plus 1,000 synthetic pages with multi-row headers, merged cells and wide statistics tables and 200 pie charts (7,286 pages), 600 steps | text **0.932**, text-only pages **0.982**, table TEDS **0.905** (21 of 22 tables), chart values 0.890 and descriptions 0.881, KoOCR-Bench sample total **0.781** (0.831 without AI Hub-sourced pages; general tables 0.608 → 0.872) |
+| + complex table synthesis (E-014) | back to full HTML tables, plus 1,000 synthetic pages with multi-row headers, merged cells and wide statistics tables and 200 pie charts (7,286 pages), 600 steps | text **0.932**, text-only pages **0.982**, table TEDS **0.905** (21 of 22 tables), chart values 0.890 and descriptions 0.881, KoOCR-Bench sample total **0.823** (8,192-token answer cap; 0.873 without AI Hub-sourced pages; general tables 0.608 → 0.872; 0.781 with a 4,096-token cap) |
 
-Synthetic tables lifted the dev tables and general tables a lot. Still missing:
-- Very wide statistics tables (KoOCR-Bench KOSTAT, 0.478): on 4 of the 60 benchmark pages (KOSTAT and gazette tables) the answer hits the 4,096-token output cap before the table ends.
+Synthetic tables lifted the dev tables and general tables a lot. KoOCR-Bench is now scored with an 8,192-token answer cap, the same condition as the public leaderboard. Still missing:
+- Most of the gap from the KoOCR-Bench total of 0.823 to the 0.90 target is handwriting (0.668) and very wide statistics tables (KOSTAT, 0.664). Handwriting is 0.917 without the AI Hub-sourced pages, but the official score includes them.
+- The 60-page KoOCR-Bench sample has 5 pages per category, so the total has a standard error of about 0.03. Changes smaller than 0.06 need the larger sample (20 pages per category).
+- KoOCR-Bench reading order (0.948) is below the base model (0.976), on exam papers and user documents. The `#` headings the base model wrote are also gone after fine-tuning.
 - Text inside figures (0.21) stays low because the model disagrees with the labels about where a figure ends. It still reads the text: the score over all text including figures is 0.86.
 - Pie chart values (0.69) barely moved.
-- KoOCR-Bench handwriting is low (0.668), but 0.917 without the AI Hub-sourced pages. Only 5 pages remain, so this needs a larger sample.
-- KoOCR-Bench reading order dropped from 0.992 to 0.948 (exam papers and user documents).
 
 The next run (E-015) is chosen after analysing E-014. Details: [research/experiments.md](research/experiments.md) (Korean).
 
