@@ -1,6 +1,7 @@
 """여러 줄 머리·병합 칸·넓은 통계표 모양의 합성 표 쪽을 만든다 (D-024).
 
   uv run python -m hanparse_vl.tablesynth [--out data/tsyn] [--train 1000] [--val 40]
+  uv run python -m hanparse_vl.tablesynth --long [--out data/tlong] [--train 800] [--val 40]
 
 - 공개 벤치마크에서 가장 약한 곳이 여러 줄 머리가 있는 넓은 통계표였다(E-013 통계청 넓은 표 0.54).
   보도자료 학습 표는 대부분 작고 머리가 한 줄이라, 구조를 무작위로 만든 표를 쪽 이미지로 그려 보탠다.
@@ -11,11 +12,16 @@
   세로선을 어디에도 긋지 않은 열 경계는 여백으로 나뉜 칸으로 본다(정답에서도 칸이 나뉜다).
 - 정답: 제목·단위 줄·표(HTML, 머리 행은 <th>, 행마다 줄바꿈)·주·자료 줄을 읽는 순서대로. 지시문 v4 와 같은 형식.
 - 쪽: 보도자료 렌더와 같은 1190×1682(넓으면 가로 1682×1190). 쪽 id 해시 시드라 다시 만들어도 같다.
+- 긴 표 모드(--long, D-026): 넓은 통계표는 정답이 4096 토큰을 넘어 잘린다. 학습 쪽 7,286장 중 정답이 3,000자를 넘는
+  것은 34장뿐이라, 본문 25~60행 × 데이터 열 8~16개의 큰 표를 따로 만든다. 구조·값·테두리 규칙은 위와 같고,
+  열(왼쪽 머리 열 포함)이 11개 이상이면 가로 쪽을 먼저 쓰며 글자가 표 전체를 한 쪽에 담을 만큼 작아진다(최소 12px, 안 되면 구조를
+  다시 뽑는다). 정답 길이는 3,000~5,500자만 받는다(보통 모드는 4,500자 이하). id 는 tlong_<split>_<i:05d>,
+  기본 출력은 data/tlong. 켜지 않으면 보통 모드의 출력은 한 바이트도 바뀌지 않는다.
 - 출력: <out>/{train,val}.jsonl(sft.py --extra 형식), <out>/img/<id>.png, <out>/stats.json
 """
 from __future__ import annotations
 
-import argparse, glob, hashlib, html, json, random
+import argparse, glob, hashlib, html, json, math, random, statistics
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -65,6 +71,15 @@ ROW_FLAT = {
     "연령": ["15~19세", "20~29세", "30~39세", "40~49세", "50~59세", "60~69세", "70세 이상"],
     "기관": ["중앙부처", "광역자치단체", "기초자치단체", "공기업", "준정부기관", "기타공공기관", "지방공기업"],
 }
+# 긴 표 모드 전용 어휘(D-026): 시도 아래에 붙는 구·시 이름, 줄 수가 많은 평면 행 머리
+SGG = ["중구", "동구", "서구", "남구", "북구", "수성구", "달서구", "신시가지", "읍·면"]
+ROW_LONG_FLAT = {
+    "월": [f"{y}. {m}월" for y in range(2022, 2026) for m in range(1, 13)],
+    "연월": [f"{y}.{m:02d}" for y in range(2020, 2026) for m in range(1, 13)],
+    "연령": [f"{a}세" for a in range(0, 100)],
+}
+LONG_ROWS, LONG_COLS = (25, 60), (8, 16)           # 본문 행 수·데이터 열 수 범위
+MD_BOUNDS = {False: (0, 4500), True: (3000, 5500)}  # 정답 글자 수 범위(보통·긴 표)
 TOTALS = ["계", "합계", "전체", "전국", "총계"]
 COL_TOP = [
     ["2021", "2022", "2023", "2024"], ["2022", "2023", "2024p"], ["2023", "2024", "2025"],
@@ -165,20 +180,39 @@ def leaf_kind(name: str, rng: random.Random) -> str:
     return rng.choice(["count", "count", "count", "dec2"]) if name not in ("인원", "건수", "가구수") else "count"
 
 
-def make_table(rng: random.Random, wide: bool) -> dict:
+def make_table(rng: random.Random, wide: bool, long: bool = False) -> dict:
     """무작위 표 구조와 값. 돌려주는 것: cells(격자 칸), n_head(머리 행 수), n_stub(왼쪽 머리 열 수), rows, cols,
     groups(대분류 묶음의 [시작 행, 끝 행) — 경계 가로선용), indent(들여쓸 행), english(영문 병기 여부)."""
     levels = col_tree(rng, wide)
+    n_leaf = lambda lv: math.prod(len(x) for x in lv)
+    if long:                                                    # 데이터 열이 8~16개가 될 때까지 다시 뽑는다
+        for _ in range(60):
+            if LONG_COLS[0] <= n_leaf(levels) <= LONG_COLS[1]:
+                break
+            levels = col_tree(rng, True)
     english = rng.random() < 0.15
     lead_total = len(levels) > 1 and rng.random() < 0.3        # 맨 앞 '계' 열(머리 전체 높이 rowspan)
+    if long and n_leaf(levels) >= LONG_COLS[1]:
+        lead_total = False                                     # 데이터 열 16개 상한
     # 행 머리
     two_level = rng.random() < 0.55
     if two_level:
-        key = rng.choice(list(ROW_TREES))
-        tree = ROW_TREES[key]
-        groups = rng.sample(list(tree), rng.randint(2, min(4, len(tree))))
-        rows = [(g, [c for c in tree[g][:rng.randint(2, len(tree[g]))]]) for g in groups]
+        if long:                                               # 시도 6~13곳 × 구·시 2~5개
+            key = "지역"
+            rows = [(g, rng.sample(SGG, rng.randint(2, 5))) for g in rng.sample(ROW_FLAT["시도"], rng.randint(6, 13))]
+        else:
+            key = rng.choice(list(ROW_TREES))
+            tree = ROW_TREES[key]
+            groups = rng.sample(list(tree), rng.randint(2, min(4, len(tree))))
+            rows = [(g, [c for c in tree[g][:rng.randint(2, len(tree[g]))]]) for g in groups]
         layout = rng.choice(["span", "span", "indent"])
+    elif long:
+        key = rng.choice(list(ROW_LONG_FLAT))
+        voc = ROW_LONG_FLAT[key]
+        n = rng.randint(LONG_ROWS[0], min(len(voc), LONG_ROWS[1]))
+        st = rng.randint(0, len(voc) - n)
+        rows = [(x, []) for x in voc[st:st + n]]
+        layout = "flat"
     else:
         key = rng.choice(list(ROW_FLAT))
         voc = ROW_FLAT[key]
@@ -270,15 +304,17 @@ def layout(t: dict, font: ImageFont.FreeTypeFont, pad: int) -> tuple[list[int], 
     return [int(w + 0.5) for w in W], [int(h + 0.5) for h in H]
 
 
-def draw_page(t: dict, texts: dict, rng: random.Random, path: Path) -> bool:
-    """표 쪽을 그린다. 쪽에 들어가지 않으면 False."""
+def draw_page(t: dict, texts: dict, rng: random.Random, path: Path, long: bool = False) -> bool:
+    """표 쪽을 그린다. 쪽에 들어가지 않으면 False. 긴 표 모드는 열(왼쪽 머리 열 포함)이 11개 이상이면 가로 쪽을 먼저 쓰고,
+    글자를 12px 까지 줄이며 칸 안쪽 여백도 줄여 한 쪽에 담는다."""
     fonts = usable_fonts()
     fpath = rng.choice(fonts)
     size = rng.randint(15, 22)
-    for page in (PAGE, PAGE[::-1]):
-        for s in range(size, 12, -1):
+    pages = (PAGE[::-1], PAGE) if long and t["cols"] >= 11 else (PAGE, PAGE[::-1])
+    for page in pages:
+        for s in range(size, 11 if long else 12, -1):
             font = ImageFont.truetype(fpath, s)
-            pad = max(6, s // 2)
+            pad = max(4, s // 3) if long else max(6, s // 2)
             W, H = layout(t, font, pad)
             margin = int(page[0] * rng.uniform(0.06, 0.1))
             head_h = int(s * 1.6) * 3
@@ -377,11 +413,14 @@ def _render(t, texts, rng, path, page, font, fpath, pad, W, H, margin) -> bool:
 
 
 # ---------------- 쪽 ----------------
-def make_page(pid: str, img_dir: Path, rng: random.Random) -> dict | None:
-    for _ in range(6):
-        wide = rng.random() < 0.6
-        t = make_table(rng, wide)
-        if sum(1 for c in t["cells"] if c["r"] >= t["n_head"]) > 260:
+def make_page(pid: str, img_dir: Path, rng: random.Random, long: bool = False) -> dict | None:
+    for _ in range(60 if long else 6):
+        wide = True if long else rng.random() < 0.6
+        t = make_table(rng, wide, long)
+        if sum(1 for c in t["cells"] if c["r"] >= t["n_head"]) > (1000 if long else 260):
+            continue
+        if long and not (LONG_ROWS[0] <= t["rows"] - t["n_head"] <= LONG_ROWS[1]
+                         and LONG_COLS[0] <= t["cols"] - t["n_stub"] <= LONG_COLS[1]):
             continue
         m = rng.choice(MEASURES)
         title = rng.choice(TITLES).format(k=t["key"], m=m, n=rng.randint(1, 12), n2=rng.randint(1, 9)) \
@@ -394,10 +433,11 @@ def make_page(pid: str, img_dir: Path, rng: random.Random) -> dict | None:
             notes.append(rng.choice(SOURCES).format(s=rng.choice(SURVEYS)))
         texts = {"title": title, "unit": unit, "notes": notes}
         md = "\n\n".join([x for x in (title, unit) if x] + [table_html(t)] + notes)
-        if len(md) > 4500:
+        lo, hi = MD_BOUNDS[long]
+        if not lo <= len(md) <= hi:
             continue
         img = img_dir / f"{pid}.png"
-        if draw_page(t, texts, rng, img):
+        if draw_page(t, texts, rng, img, long):
             el = {"type": "table", "rows": t["rows"], "cols": t["cols"], "layout": False,
                   "cells": [{**c, "text": c["text"].replace("<br>", "")} for c in t["cells"]]}
             return {"id": pid, "doc": pid, "page": 1, "image": f"img/{pid}.png", "image_area": 0.0, "target_md": md,
@@ -408,11 +448,12 @@ def make_page(pid: str, img_dir: Path, rng: random.Random) -> dict | None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default="data/tsyn")
+    ap.add_argument("--out", default=None, help="기본 data/tsyn (--long 이면 data/tlong)")
+    ap.add_argument("--long", action="store_true", help="긴 표 모드: 본문 25~60행 × 데이터 열 8~16개, 정답 3,000~5,500자")
     ap.add_argument("--train", type=int, default=1000)
     ap.add_argument("--val", type=int, default=40)
     a = ap.parse_args()
-    out = Path(a.out)
+    out = Path(a.out or ("data/tlong" if a.long else "data/tsyn"))
     (out / "img").mkdir(parents=True, exist_ok=True)
     if not usable_fonts():
         raise SystemExit("한글 글꼴을 찾지 못했다(FONT_GLOBS)")
@@ -420,9 +461,9 @@ def main() -> None:
     for split, n in (("train", a.train), ("val", a.val)):
         rows = []
         for i in range(n):
-            pid = f"tsyn_{split}_{i:05d}"
+            pid = f"{'tlong' if a.long else 'tsyn'}_{split}_{i:05d}"
             rng = random.Random(int(hashlib.sha1(pid.encode()).hexdigest(), 16))
-            r = make_page(pid, out / "img", rng)
+            r = make_page(pid, out / "img", rng, a.long)
             if r:
                 rows.append({**r, "split": split})
         with open(out / f"{split}.jsonl", "w") as f:
@@ -433,6 +474,14 @@ def main() -> None:
                         "stub2": sum(x["n_stub"] == 2 for x in m), "cols_ge10": sum(x["cols"] >= 10 for x in m),
                         "english": sum(x["english"] for x in m),
                         "target_chars_mean": round(sum(len(r["target_md"]) for r in rows) / max(1, len(rows)))}
+        if a.long and rows:
+            n_chars = [len(r["target_md"]) for r in rows]
+            body = lambda x: x["rows"] - x["n_head"]
+            stats[split].update({
+                "target_chars_min": min(n_chars), "target_chars_median": round(statistics.median(n_chars)),
+                "target_chars_max": max(n_chars), "cols_ge11": sum(x["cols"] >= 11 for x in m),
+                "rows_ge40": sum(body(x) >= 40 for x in m),
+                "cols_ge11_rows_ge40": sum(x["cols"] >= 11 and body(x) >= 40 for x in m)})
     (out / "stats.json").write_text(json.dumps(stats, ensure_ascii=False, indent=1))
     print(json.dumps(stats, ensure_ascii=False))
 

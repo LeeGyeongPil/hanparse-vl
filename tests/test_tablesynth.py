@@ -1,4 +1,5 @@
 """합성 표 쪽(D-024): 정답 HTML 의 격자가 빈틈·겹침 없이 맞고, 그림과 정답이 같은 씨앗에서 같게 나온다."""
+import hashlib
 import json
 import random
 
@@ -76,3 +77,46 @@ def test_pie_shares_sum_to_100():
         assert len(s["series"]) == 1 and 3 <= len(vals) <= 8 and all(v > 0 for v in vals)
         if "비중" in s["title"] or "구성" in s["title"]:
             assert abs(sum(vals) - 100) < 0.05
+
+
+def _page(pid, d, long):
+    rng = random.Random(int(hashlib.sha1(pid.encode()).hexdigest(), 16))
+    return make_page(pid, d, rng, long)
+
+
+def test_normal_mode_output_is_unchanged_by_long_mode():
+    """긴 표 모드를 넣기 전 구현에서 계산한 정답 해시(D-026): 보통 모드는 한 글자도 바뀌지 않는다."""
+    import tempfile
+    from pathlib import Path
+    if not usable_fonts():
+        pytest.skip("한글 글꼴 없음")
+    with tempfile.TemporaryDirectory() as d:
+        r = _page("tsyn_train_00003", Path(d), False)
+    assert hashlib.sha256(r["target_md"].encode()).hexdigest()[:16] == "2fc6d73099f0253e"
+
+
+def test_long_pages_length_and_determinism(tmp_path):
+    from PIL import Image
+    if not usable_fonts():
+        pytest.skip("한글 글꼴 없음")
+    pages = [_page(f"tlong_test_{i:05d}", tmp_path, True) for i in range(6)]
+    assert any(pages)
+    for r in filter(None, pages):
+        assert 3000 <= len(r["target_md"]) <= 5500
+        m = r["meta"]
+        assert 25 <= m["rows"] - m["n_head"] <= 60 and 8 <= m["cols"] - m["n_stub"] <= 16
+        w, h = Image.open(tmp_path / f"{r['id']}.png").size
+        if m["cols"] >= 11:
+            assert w > h                                         # 넓은 표는 가로 쪽
+    a = next(r for r in pages if r)
+    img_a = (tmp_path / f"{a['id']}.png").read_bytes()
+    b = _page(a["id"], tmp_path, True)
+    assert json.dumps(a, ensure_ascii=False) == json.dumps(b, ensure_ascii=False)
+    assert img_a == (tmp_path / f"{a['id']}.png").read_bytes()
+
+
+def test_long_grid_has_no_holes_or_overlaps():
+    for seed in range(20):
+        t = make_table(random.Random(seed), True, long=True)
+        g = _grid(table_html(t))
+        assert len(g) == t["rows"] and all(v == 1 for row in g for v in row)
