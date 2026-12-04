@@ -87,3 +87,46 @@ def test_render_picks_font_covering_hanja(tmp_path):
     for seed in range(12):
         render(spec, tmp_path / f"{seed}.png", random.Random(seed))
         assert covers(plt.rcParams["font.family"][0], "上半期下半期")
+
+
+def test_fits_picks_series_for_each_kind():
+    from hanparse_vl.charts import fits
+    one = {"cats": ["가", "나", "다"], "series": [["a", [1.0, 2.0, 3.0]]], "corner": "구분"}
+    two = {"cats": ["가", "나"], "series": [["a", [1.0, -2.0]], ["b", [3.0, 4.0]]], "corner": "구분"}
+    assert fits(one, "group") is None and fits(one, "stack") is None
+    assert fits(one, "line")["series"] == one["series"]
+    assert fits(two, "group") is not None
+    assert fits(two, "stack") is None  # 음수가 있으면 누적 막대는 그리지 않는다
+    assert fits(two, "pie") is None    # 첫 계열에 음수
+    assert len(fits({**two, "series": two["series"][::-1]}, "pie")["series"]) == 1
+
+
+def test_real_pool_refuses_test_split(tmp_path):
+    import pytest
+    from hanparse_vl.charts import real_pool
+    with pytest.raises(ValueError):
+        real_pool(tmp_path, "test")
+
+
+def test_kind_set_cycles_kinds_and_forces_labels(tmp_path):
+    import json, pytest
+    pytest.importorskip("matplotlib")
+    from hanparse_vl.charts import kind_set
+    st = kind_set(tmp_path, ["group", "line", "stack", "pie"], 8, 0, tag="t_", no_labels_frac=1.0)
+    assert st["train"]["labels"] == 0
+    rows = [json.loads(l) for l in open(tmp_path / "train.jsonl")]
+    assert [r["elements"][0]["kind"] for r in rows] == ["group", "line", "stack", "pie"] * 2
+    assert all(r["id"].startswith("t_") for r in rows)
+    assert all(len(r["elements"][0]["series"]) >= 2 for r in rows if r["elements"][0]["kind"] in ("group", "stack"))
+
+
+def test_kind_set_pie_legacy_ids_and_seeds_unchanged(tmp_path):
+    import hashlib, json, random, pytest
+    pytest.importorskip("matplotlib")
+    from hanparse_vl.charts import kind_set, pie_spec, plain_glyphs
+    kind_set(tmp_path, "pie", 3, 0)
+    rows = [json.loads(l) for l in open(tmp_path / "train.jsonl")]
+    assert [r["id"] for r in rows] == ["pie_train_00000", "pie_train_00001", "pie_train_00002"]
+    for r in rows:
+        spec = plain_glyphs(pie_spec(random.Random(int(hashlib.sha1(r["id"].encode()).hexdigest(), 16))))
+        assert r["elements"][0]["cats"] == spec["cats"] and r["doc"] == r["id"]
