@@ -54,7 +54,7 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 - Charts are furthest from the 0.95 target: values 0.867-0.890, description facts 0.826-0.881. In E-016 charts fell from 22% to 13% of the training rows and description facts dropped by 0.056. Pie chart values (0.69) barely moved.
 - Text inside figures (0.21-0.24) stays low because the model disagrees with the labels about where a figure ends. In E-016 the model copied a notice inside a figure on an exam page as body text, which raised the KoOCR-Bench exam text error.
 
-The next run (E-016) repeats E-015 with the same settings: 600 steps from E-014 on v8, which adds long tables, real Official Gazette table pages, two-column question pages and photos of printed pages, each repeated twice so they make up about 43% of the draws. E-015 stopped on its first step with a GPU timeout, so training start-up now loads the adapter eagerly, wires the model memory and re-touches the weights before the first step (D-030). Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-017) adds charts. In E-016 charts made up a smaller share of the training rows and chart descriptions dropped. v9 (13,940 rows) adds 1,190 new charts of the weaker kinds (grouped bars, lines, stacked bars, pies; half without value labels), bringing charts back from 13% to 20% of the rows, and trains 600 steps from E-016 (D-031). Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
