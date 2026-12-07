@@ -419,6 +419,48 @@ def _char_map(a: str, b: str) -> list[int]:
     return m
 
 
+CLUSTER_ID = re.compile(r"^[A-Za-z0-9]+_(\d{6,})_p\d+")
+
+
+def cluster_of(pid: str) -> str:
+    """쪽 id 의 원문서 번호(없으면 쪽 id 자신)."""
+    m = CLUSTER_ID.match(pid)
+    return m.group(1) if m else pid
+
+
+def _cluster_sums(e: list[float], clusters: list[str]) -> list[float]:
+    acc: dict[str, float] = {}
+    for x, c in zip(e, clusters):
+        acc[c] = acc.get(c, 0.0) + x
+    return list(acc.values())
+
+
+def cluster_se_mean(values: list, clusters: list) -> float | None:
+    """평균의 군집 로버스트 표준오차(군집 = 원문서). 군집이 2개 미만이면 None. None 값은 건너뛴다."""
+    pairs = [(v, c) for v, c in zip(values, clusters) if v is not None]
+    if not pairs:
+        return None
+    n = len(pairs); m = sum(v for v, _ in pairs) / n
+    sums = _cluster_sums([v - m for v, _ in pairs], [c for _, c in pairs])
+    g = len(sums)
+    if g < 2:
+        return None
+    return (g / (g - 1) * sum(x * x for x in sums)) ** 0.5 / n
+
+
+def cluster_se_ratio(a: list, b: list, clusters: list) -> float | None:
+    """비율 Σa/Σb 의 군집 로버스트 표준오차. 군집이 2개 미만이거나 Σb 가 0 이면 None."""
+    sb = sum(b)
+    if not sb:
+        return None
+    r = sum(a) / sb
+    sums = _cluster_sums([x - r * y for x, y in zip(a, b)], list(clusters))
+    g = len(sums)
+    if g < 2:
+        return None
+    return (g / (g - 1) * sum(x * x for x in sums)) ** 0.5 / sb
+
+
 def score(model: str, tag: str = "", gset: str = "test") -> None:
     gt = json.load(open(gt_file(gset)))
     pdir = pred_dir(model, tag)
@@ -435,7 +477,8 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         charts = [e for e in pg["elements"] if e["type"] == "chart"]
         if charts:  # 차트 세트: 수치 일치만 본다
             per.append({"id": pg["id"], "chart": round(chart_score(raw, charts[0]), 4), "kind": charts[0]["kind"],
-                        "labels": charts[0]["labels"], **dfields})
+                        "labels": charts[0]["labels"], **dfields,
+                        "cluster": cluster_of(pg["id"]), "source": "synth" if "synth" in pg["id"] else "real"})
             continue
         n_fig = len(FIG.findall(raw))
         md = md_tables_to_html(FIG.sub("", raw))
@@ -481,6 +524,19 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
                "with_labels": mean([p["chart"] for p in per if p["labels"]]),
                "without_labels": mean([p["chart"] for p in per if not p["labels"]]),
                "by_kind": {k: mean([p["chart"] for p in per if p["kind"] == k]) for k in sorted({p["kind"] for p in per})}}
+        def r4(x):
+            return None if x is None else round(x, 4)
+        def stats(ps):
+            cl = [p["cluster"] for p in ps]; ca = [p["claims_ok"] for p in ps]; cb = [p["claims"] for p in ps]
+            return {"pages": len(ps), "clusters": len(set(cl)), "chart_value_acc": mean([p["chart"] for p in ps]),
+                    "chart_value_se": r4(cluster_se_mean([p["chart"] for p in ps], cl)),
+                    "desc_claims": sum(cb), "desc_fact_acc": round(sum(ca) / sum(cb), 4) if sum(cb) else None,
+                    "desc_fact_se": r4(cluster_se_ratio(ca, cb, cl))}
+        full = stats(per)
+        agg.update({"desc_claims_ok": sum(p["claims_ok"] for p in per), "clusters": full["clusters"],
+                    "chart_value_se": full["chart_value_se"], "desc_fact_se": full["desc_fact_se"],
+                    "by_source": {s_: stats([p for p in per if p["source"] == s_])
+                                  for s_ in ("real", "synth") if any(p["source"] == s_ for p in per)}})
         json.dump({"agg": agg, "pages": per}, open(pdir / f"_score_{gset}.json", "w"), ensure_ascii=False, indent=1)
         print(json.dumps(agg, ensure_ascii=False, indent=1))
         return
@@ -496,6 +552,12 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
            "fig_text_pages": sum(p.get("fig_text") is not None for p in per),
            "fig_text_1mCER": mean([p.get("fig_text") for p in per]),
            "all_text_1mCER": mean([p["all_text"] for p in per]), **desc_agg}
+    cf = gt_file(gset).parent / f"contam_{gset}.json"  # contam.py 가 만든 학습 겹침 표(있을 때만)
+    if cf.exists():
+        ct = json.load(open(cf)); bad = set(ct.get("contaminated", []))
+        agg.update({"contam_pages": sum(p["id"] in bad for p in per), "clean_pages": sum(p["id"] not in bad for p in per),
+                    "text_1mCER_clean": mean([p["text"] for p in per if p["id"] not in bad]),
+                    "contam_train": ct.get("train")})
     json.dump({"agg": agg, "pages": per}, open(pdir / ("_score.json" if gset == "test" else f"_score_{gset}.json"), "w"), ensure_ascii=False, indent=1)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
 

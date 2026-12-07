@@ -1,10 +1,11 @@
 """KoOCR-Bench v2 하네스: 평가 세트 만들기 → (mlx_run 실행) → 제출 파일 변환 → 공식 채점 (D-014).
 
   # 벤치마크 받기(평가 전용, 학습 금지): huggingface.co/datasets/schift-io/koocr-bench-v2 → data/koocr
+  uv run python -m hanparse_vl.koocr [--root data/koocr] setup [--python 3.13] [--force]   → 채점기 환경 data/koocr/.venv 만들기
   uv run python -m hanparse_vl.koocr gt [--per-slice 5]               → data/bench/gt_koocr[_s5].json (--set koocr[_s5])
   uv run python -m hanparse_vl.koocr gt --slices tables kostat_wide accounting_table --name koocr_tab   → 표 분야만
   uv run --extra mlx python -m hanparse_vl.mlx_run ... --set koocr_s5 --tag <이름>
-  uv run python -m hanparse_vl.koocr score --tag <이름> --set koocr_s5 [--python data/koocr/.venv/bin/python]
+  uv run python -m hanparse_vl.koocr score --tag <이름> --set koocr_s5 [--python data/koocr/.venv/bin/python] [--timeout 3600]
   uv run python -m hanparse_vl.koocr exclude                           → data/koocr_exclude.txt(수집에서 뺄 문서 번호)
 
 - 제출 텍스트: 우리 출력에서 설명 `<desc>` 를 빼고, 그림 블록 표시는 벗겨 그 안 글자만 남긴다(채점기는 HTML 표만 표로 읽고
@@ -18,7 +19,7 @@
 """
 from __future__ import annotations
 
-import argparse, hashlib, json, re, subprocess
+import argparse, contextlib, hashlib, json, os, re, shutil, signal, subprocess, sys
 from pathlib import Path
 
 from .bench import BL, expand_tables, gt_file, pred_dir
@@ -61,24 +62,52 @@ def third_party_ids(root: Path) -> set[str]:
     return {r["id"] for l in open(root / "manifest.jsonl") for r in [json.loads(l)] if AIHUB.match(str(r.get("source", "")))}
 
 
-def _run_scorer(tag: str, sub: Path, dump: Path, env_py: str, root: Path) -> str:
-    run = subprocess.run(["bash", str(root / "score.sh"), f"{tag}={sub.resolve()}"], capture_output=True, text=True,
-                         env={"PATH": "/usr/bin:/bin", "PYTHON": env_py, "DUMP": str(dump.resolve())})
+def _run_group(cmd: list[str], timeout: float, what: str, **kw) -> subprocess.CompletedProcess:
+    """새 프로세스 그룹으로 실행하고, 시간이 넘으면 그룹째 끝낸다(채점기는 여러 프로세스로 돈다 — 자식이 남지 않게)."""
+    inp = kw.pop("input", None)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE if inp is not None else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, start_new_session=True, **kw)
+    try:
+        out, err = p.communicate(inp, timeout=timeout)
+    except BaseException as e:   # 시간 초과·Ctrl+C 모두 그룹째 끝낸다(새 세션이라 터미널 신호가 닿지 않는다)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGKILL)
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:   # 그룹 밖으로 나간 자식이 파이프를 쥐고 있으면 더 기다리지 않는다
+            for f in (p.stdin, p.stdout, p.stderr):
+                if f:
+                    with contextlib.suppress(OSError):
+                        f.close()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                p.wait(timeout=5)
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise SystemExit(f"{what} timeout after {timeout}s (--timeout 으로 늘릴 수 있다)") from None
+        raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
+
+
+def _run_scorer(tag: str, sub: Path, dump: Path, env_py: str, root: Path, timeout: float = 3600) -> str:
+    run = _run_group(["bash", str(root / "score.sh"), f"{tag}={sub.resolve()}"], timeout, "score.sh",
+                     env={"PATH": "/usr/bin:/bin", "PYTHON": env_py, "DUMP": str(dump.resolve())})
     if run.returncode:
         raise SystemExit(f"score.sh failed:\n{run.stderr[-2000:]}")
     out = run.stdout
-    tot = subprocess.run([env_py, str((root / "scorer" / "koocr_total_v3.py").resolve())], input=out,
-                         capture_output=True, text=True)
+    tot = _run_group([env_py, str((root / "scorer" / "koocr_total_v3.py").resolve())], timeout, "koocr_total_v3.py",
+                     input=out)
     # 일부 분야만 고른 세트(표 분야만 등)는 종합 점수를 못 낸다: 분야별 점수는 그대로 남긴다
     total = tot.stdout if tot.returncode == 0 else f"(total skipped: {tot.stderr.strip().splitlines()[-1:]})\n"
     return out + "\n" + total
 
 
-def score(tag: str, gset: str, python: str, root: Path) -> None:
+def score(tag: str, gset: str, python: str, root: Path, timeout: float = 3600) -> None:
+    if not Path(python).exists() and not shutil.which(python):
+        raise SystemExit(f"채점기 파이썬이 없다: {python}\n먼저 `python -m hanparse_vl.koocr setup` 으로 환경을 만든다.")
     gt = json.load(open(gt_file(gset)))
     pdir = pred_dir("mlx", tag)
     skip = third_party_ids(root)
-    env_py = str(Path(python).absolute()) if Path(python).exists() else python  # resolve() 는 venv 링크를 풀어 버린다
+    # resolve() 는 venv 링크를 풀어 버린다. PATH 로 찾은 이름은 절대경로로(score.sh 는 PATH=/usr/bin:/bin 으로 돈다)
+    env_py = str(Path(python).absolute()) if Path(python).exists() else (shutil.which(python) or python)
     for suffix, drop in (("", set()), ("_noaihub", skip)):
         sub = pdir / f"_koocr_{gset}{suffix}.jsonl"
         n = 0
@@ -91,10 +120,57 @@ def score(tag: str, gset: str, python: str, root: Path) -> None:
         if suffix and n == sum(1 for g in gt if (pdir / f"{g['id']}.md").exists()):
             sub.unlink()   # 뺄 쪽이 없으면 공식 점수와 같다
             continue
-        text = _run_scorer(tag, sub, pdir / f"_koocr_{gset}{suffix}.pages.jsonl", env_py, root)
+        text = _run_scorer(tag, sub, pdir / f"_koocr_{gset}{suffix}.pages.jsonl", env_py, root, timeout)
         (pdir / f"_koocr_{gset}{suffix}.txt").write_text(text)
         label = "AI Hub 출처 쪽 제외" if suffix else "공식 전체"
         print(f"[{label}] submitted {n}/{len(gt)} pages\n{text}")
+
+
+IMPORT_CHECK = "import rapidfuzz, apted, lxml, bs4, numpy"
+
+
+def _imports_ok(py: Path) -> bool:
+    try:
+        return subprocess.run([str(py), "-c", IMPORT_CHECK], capture_output=True, timeout=120).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def _must(cmd: list[str], what: str) -> None:
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:
+        raise SystemExit(f"{what} 실패: {e}")
+    if r.returncode:
+        raise SystemExit(f"{what} 실패(종료 {r.returncode}):\n{(r.stderr or r.stdout)[-2000:]}")
+
+
+def setup(root: Path, python: str, force: bool) -> None:
+    """채점기 환경(<root>/.venv)을 만들고 requirements.txt 를 설치한다. 이미 쓸 수 있으면 그대로 둔다."""
+    venv = root / ".venv"
+    py = venv / "bin" / "python"
+    req = root / "requirements.txt"
+    if py.exists() and not force and _imports_ok(py):
+        print(f"ready: {py}")
+        return
+    if not req.exists():
+        raise SystemExit(f"{req} 가 없다. 벤치마크를 {root} 에 먼저 받는다.")
+    if venv.is_symlink():
+        venv.unlink()
+    elif venv.exists():
+        if not (venv / "pyvenv.cfg").exists():   # 가상환경이 아닌 폴더는 지우지 않는다(--root 를 잘못 준 경우)
+            raise SystemExit(f"{venv} 가 가상환경이 아니다(pyvenv.cfg 없음) — 지우지 않는다. --root 를 확인한다.")
+        shutil.rmtree(venv)
+    uv = shutil.which("uv")
+    if uv:
+        _must([uv, "venv", "--python", python, str(venv)], "uv venv")
+        _must([uv, "pip", "install", "--python", str(py), "-r", str(req)], "uv pip install")
+    else:
+        _must([sys.executable, "-m", "venv", str(venv)], "venv 만들기")
+        _must([str(py), "-m", "pip", "install", "-r", str(req)], "pip install")
+    if not _imports_ok(py):
+        raise SystemExit(f"설치 뒤 가져오기 검사 실패: {py} -c \"{IMPORT_CHECK}\"")
+    print(f"ok: {py}")
 
 
 def exclude(root: Path, out: Path) -> None:
@@ -114,13 +190,18 @@ def main() -> None:
     g.add_argument("--name", default="", help="평가 세트 이름(기본 koocr[_sN])")
     s = sp.add_parser("score"); s.add_argument("--tag", required=True); s.add_argument("--set", default="koocr")
     s.add_argument("--python", default="data/koocr/.venv/bin/python", help="채점기 requirements 가 설치된 파이썬")
+    s.add_argument("--timeout", type=float, default=3600, help="채점기 한 번의 제한 시간(초)")
+    st = sp.add_parser("setup"); st.add_argument("--python", default="3.13", help="venv 파이썬 버전")
+    st.add_argument("--force", action="store_true", help="이미 있어도 다시 만든다")
     e = sp.add_parser("exclude"); e.add_argument("--out", default="data/koocr_exclude.txt")
     a = ap.parse_args()
     root = Path(a.root)
     if a.cmd == "gt":
         build_gt(root, a.per_slice, a.slices, a.name)
     elif a.cmd == "score":
-        score(a.tag, a.set, a.python, root)
+        score(a.tag, a.set, a.python, root, a.timeout)
+    elif a.cmd == "setup":
+        setup(root, a.python, a.force)
     else:
         exclude(root, Path(a.out))
 

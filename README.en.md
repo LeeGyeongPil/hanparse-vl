@@ -88,7 +88,7 @@ uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
-KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) into `data/koocr`, then run `python -m hanparse_vl.koocr gt`, `mlx_run --set koocr` and `python -m hanparse_vl.koocr score` (evaluation only; never used for training). This project does not use AI Hub data, so scoring reports the official total and also a score without the benchmark's AI Hub-sourced pages (`_noaihub`, D-025).
+KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) into `data/koocr`, create the scorer environment with `python -m hanparse_vl.koocr setup`, then run `python -m hanparse_vl.koocr gt`, `mlx_run --set koocr` and `python -m hanparse_vl.koocr score` (evaluation only; never used for training). This project does not use AI Hub data, so scoring reports the official total and also a score without the benchmark's AI Hub-sourced pages (`_noaihub`, D-025).
 
 Table labels follow the borders actually drawn in the PDF (`visual_table.py`): where a row or column boundary is drawn only in part of a table, cells across the undrawn part are merged (HWP files often split one visible cell with invisible borders). Generation stops when the same block of lines starts repeating (`loop.py`).
 

@@ -124,7 +124,7 @@ uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
 ```
 
-KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) 를 `data/koocr` 에 받은 뒤 `python -m hanparse_vl.koocr gt` → `mlx_run --set koocr` → `koocr score` 순서로 잽니다(평가 전용, 학습에 쓰지 않음). 이 프로젝트는 AI Hub 자료를 쓰지 않으므로, 채점은 공식 전체 점수와 함께 벤치마크 안의 AI Hub 출처 쪽을 뺀 점수(`_noaihub`)도 냅니다(D-025).
+KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) 를 `data/koocr` 에 받고 `python -m hanparse_vl.koocr setup` 으로 채점기 환경을 만든 뒤 `python -m hanparse_vl.koocr gt` → `mlx_run --set koocr` → `koocr score` 순서로 잽니다(평가 전용, 학습에 쓰지 않음). 이 프로젝트는 AI Hub 자료를 쓰지 않으므로, 채점은 공식 전체 점수와 함께 벤치마크 안의 AI Hub 출처 쪽을 뺀 점수(`_noaihub`)도 냅니다(D-025).
 
 `--viz` 를 주면 `data/raw/<문서>/viz_p1.png` 에 정렬 상자가 그려집니다.
 
