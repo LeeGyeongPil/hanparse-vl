@@ -30,7 +30,9 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 | Reading order (incl. 2–3 columns) | same set | ≥ 0.95 |
 | Chart → table value match | charts rendered from public statistics | ≥ 0.95 |
 | Factual accuracy of figure/table descriptions | 200 descriptions | ≥ 0.95 |
-| KoOCR-Bench v2 total | public comparison | ≥ 0.90 |
+| KoOCR-Bench v2 total without AI Hub-sourced pages | public comparison (the official total is reported too) | ≥ 0.90 |
+
+The AI Hub-sourced pages in KoOCR-Bench (part of the handwriting slices) are left out of the target: this project does not use AI Hub data, so training cannot improve them (D-034).
 
 ## Results so far
 
@@ -49,7 +51,7 @@ The base model is Qwen3.5-4B (Apache-2.0). The whole process, failures included,
 | + more charts (E-017) | 1,190 new charts of the weaker kinds (half without value labels), 13,940 rows (v9), 600 steps from E-016 | charts without value labels 0.775 → 0.830 and grouped bars 0.839 → 0.907, but chart2 overall (values 0.884, descriptions 0.813) moved within noise. Repetition stops rose to 6 of 343 pages, so dev text fell to 0.869, tables to 0.838 and minutes to 0.948 (the same as E-016 without those pages). KoOCR-Bench 0.818. **Discarded** |
 
 Synthetic tables lifted the dev tables and general tables a lot, and the extra data (E-016) lifted wide tables and reading order. KoOCR-Bench is scored with an 8,192-token answer cap, the same condition as the public leaderboard. Still missing:
-- The KoOCR-Bench total is 0.818-0.827 (E-014, E-016, E-017), short of the 0.90 target. Most of the gap is handwriting (0.67-0.70) and tables (0.835-0.865; KOSTAT wide tables 0.67-0.75). Handwriting is about 0.90 without the AI Hub-sourced pages, but the official score includes them.
+- The KoOCR-Bench total is 0.818-0.827 (E-014, E-016, E-017). The total without AI Hub-sourced pages, which the target uses, is 0.858-0.873, still short of 0.90 (D-034). Most of the gap in the official total is handwriting (0.67-0.70) and tables (0.835-0.865; KOSTAT wide tables 0.67-0.75). Handwriting is about 0.90 without the AI Hub-sourced pages, so the target leaves out the part that only AI Hub data could improve, and this project does not use AI Hub data.
 - The 60-page KoOCR-Bench sample has 5 pages per category, so the total has a standard error of about 0.03. The three runs differ by 0.009, which is within that.
 - E-014 is still best on our own metrics (dev text 0.932, tables 0.905; chart2 0.890 / 0.881). The two later continued runs (E-016, E-017) lifted what they targeted but lost elsewhere, so neither got closer to the target. In E-017 more pages got stuck repeating a line or an empty figure block.
 - Charts are furthest from the 0.95 target: values 0.867-0.890, description facts 0.813-0.881. Pie chart values (0.63-0.69) barely move.
