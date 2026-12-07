@@ -55,7 +55,7 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 - Charts are furthest from the 0.95 target: values 0.867-0.890, description facts 0.813-0.881. Pie chart values (0.63-0.69) barely move.
 - Text inside figures (0.21-0.27) stays low because the model disagrees with the labels about where a figure ends.
 
-The next run (E-017) adds charts. In E-016 charts made up a smaller share of the training rows and chart descriptions dropped. v9 (13,940 rows) adds 1,190 new charts of the weaker kinds (grouped bars, lines, stacked bars, pies; half without value labels), bringing charts back from 13% to 20% of the rows, and trains 600 steps from E-016 (D-031). Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-018) goes back to E-014, which is still best on our own metrics. Each time E-016 and E-017 continued training at a 5e-5 peak learning rate, metrics they did not target dropped and more pages got stuck repeating. So E-018 keeps the v9 data (13,940 rows) and trains 600 steps from E-014 with the peak learning rate lowered to 2e-5 (cosine down to 5e-6) (D-032). Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
