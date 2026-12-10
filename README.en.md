@@ -57,7 +57,7 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 - Charts are furthest from the 0.95 target: values 0.867-0.890, description facts 0.813-0.881. Pie chart values (0.63-0.69) barely move.
 - Text inside figures (0.21-0.27) stays low because the model disagrees with the labels about where a figure ends.
 
-The next run (E-018) goes back to E-014, which is still best on our own metrics. Each time E-016 and E-017 continued training at a 5e-5 peak learning rate, metrics they did not target dropped and more pages got stuck repeating. So E-018 keeps the v9 data (13,940 rows) and trains 600 steps from E-014 with the peak learning rate lowered to 2e-5 (cosine down to 5e-6) (D-032). Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-019) finishes E-018, which stopped at step 443 before it could be scored. E-018 tests continued training from E-014 on v9 (13,940 rows) with the peak learning rate lowered to 2e-5 (cosine down to 5e-6) (D-032). E-019 trains 300 more steps from the saved step-300 weights, following the original schedule (about 1.25e-5 down to 5e-6), with a new seed so it does not repeat the pages of the first 300 steps. It is judged by the rule fixed in advance (D-033) (D-035). Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
