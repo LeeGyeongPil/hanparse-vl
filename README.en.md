@@ -56,7 +56,7 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 - Charts are furthest from the 0.95 target: values 0.867-0.896, description facts 0.813-0.881. Pie chart values (0.63-0.69) barely move.
 - Text inside figures (0.21-0.29) stays low because the model disagrees with the labels about where a figure ends.
 
-The next run (E-019) finishes E-018, which stopped at step 443 before it could be scored. E-018 tests continued training from E-014 on v9 (13,940 rows) with the peak learning rate lowered to 2e-5 (cosine down to 5e-6) (D-032). E-019 trains 300 more steps from the saved step-300 weights, following the original schedule (about 1.25e-5 down to 5e-6), with a new seed so it does not repeat the pages of the first 300 steps. It is judged by the rule fixed in advance (D-033) (D-035). Details: [research/experiments.md](research/experiments.md) (Korean).
+The next run (E-020) moves training to an NVIDIA RTX 5060 8GB GPU (WSL2, PyTorch) and starts again from the base Qwen3.5-4B (D-036, D-037). With new sources, v10 (13,501 rows, same mix as v9) is rebuilt from 1,295 press releases of the Ministry of the Interior and Safety and 205 National Assembly minutes, and trained with 4-bit QLoRA rank 16 for 3,000 steps. The base model is measured through the same evaluation path (vLLM) and compared page by page; the decision rule was written down before training (D-037). The evaluation sets changed, so scores are not compared directly with the earlier setup. Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
@@ -87,6 +87,17 @@ uv run --extra mlx python -m mlx_vlm.train --model mlx-community/Qwen3.5-4B-4bit
   --grad-checkpoint --max-seq-length 6144 --train-on-completions --output-path runs/lora
 uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4B-4bit --adapter runs/lora --tag lora --prompt v4 --set dev
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
+# QLoRA on an NVIDIA GPU (8GB, WSL2, PyTorch) -> merge -> vLLM -> score (D-036, D-037)
+uv run python -m hanparse_vl.mois --manifest data/manifest_mois.jsonl --out data/raw_mois   # MOIS press releases (3 docs overlapping KoOCR removed from the list)
+uv run python -m hanparse_vl.align --raw data/raw_mois && uv run python -m hanparse_vl.dataset --raw data/raw_mois --out data/ds_mois
+python -m hanparse_vl.figtext --engine easyocr --ds data/ds_mois --raw data/raw_mois       # figure text with EasyOCR (same filters)
+python -m hanparse_vl.figcheck crops --ds data/ds_mois --raw data/raw_mois && python -m hanparse_vl.figcheck read --ds data/ds_mois --model <Qwen3.5-4B>
+python -m hanparse_vl.figcheck apply --ds data/ds_mois                                      # keep figure text only where both OCRs agree
+python -m hanparse_vl.torch_train --model <Qwen3.5-4B> --data data/sft_v10 --output-path runs/e020 --iters 3000 --lora-rank 16 --lora-alpha 32
+python -m hanparse_vl.merge_lora --model <Qwen3.5-4B> --adapter runs/e020/step_0003000 --out <merged>
+python -m hanparse_vl.vllm_run --model <merged> --tag e020 --set dev_mois asm hw2 chart2 koocr_s5 --prompt v4
+uv run python -m hanparse_vl.bench score --model vllm --tag e020 --set dev_mois
+uv run python -m hanparse_vl.koocr score --model vllm --tag e020 --set koocr_s5
 ```
 
 KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) into `data/koocr`, create the scorer environment with `python -m hanparse_vl.koocr setup`, then run `python -m hanparse_vl.koocr gt`, `mlx_run --set koocr` and `python -m hanparse_vl.koocr score` (evaluation only; never used for training). This project does not use AI Hub data, so scoring reports the official total and also a score without the benchmark's AI Hub-sourced pages (`_noaihub`, D-025).
@@ -98,6 +109,7 @@ Table labels follow the borders actually drawn in the PDF (`visual_table.py`): w
 - **Code:** Apache-2.0.
 - **Source documents:** attachments of press releases on [korea.kr](https://www.korea.kr). The KOGL type differs per release; only releases whose **text** is under KOGL Type 0 or Type 1 (attribution) are used. Types 2–4 and unlicensed releases are skipped. Photos and images have separate copyright holders.
 - For that reason this repository does not include source files, page images or label text. It includes only the document list and the scripts to reproduce them.
+- **From E-020:** press-release attachments from the [Ministry of the Interior and Safety](https://www.mois.go.kr) (only posts marked KOGL Type 0 or 1) and National Assembly minutes (KOGL Type 1). Lists: `data/manifest_mois.jsonl`, `data/manifest_asm.jsonl`.
 
 ## Attribution
 

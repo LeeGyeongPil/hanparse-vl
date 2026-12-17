@@ -59,7 +59,7 @@ KoOCR-Bench 안의 AI Hub 출처 쪽(손글씨 분야 일부)은 이 프로젝�
 - 차트는 수치 0.867~0.896, 설명 사실 0.813~0.881 로 목표 0.95 와 거리가 가장 멉니다. 원그래프 수치(0.63~0.69)는 거의 움직이지 않습니다.
 - 그림 속 글자(0.21~0.29)는 "어디까지가 그림인가"의 판단이 정답 규칙과 달라 낮게 머물러 있습니다.
 
-다음 학습(E-019)은 443스텝에서 멈춰 점수 없이 끝난 E-018 을 마칩니다. E-018 은 E-014 에서 v9(13,940줄)로 최고 학습률을 2e-5 → 5e-6 으로 낮춰 이어 학습하는 시험이었습니다(D-032). 남은 300스텝 가중치에서 원래 일정의 학습률(약 1.25e-5 → 5e-6)로 300스텝을 더 학습하고, 앞 300스텝과 같은 쪽을 다시 보지 않도록 씨앗만 바꿉니다. 판정은 미리 정해 둔 규칙(D-033) 그대로입니다(D-035). 자세한 내용은 [research/experiments.md](research/experiments.md)에 있습니다.
+다음 학습(E-020)은 학습·평가를 NVIDIA RTX 5060 8GB GPU(WSL2, PyTorch)로 옮긴 뒤 원본 Qwen3.5-4B 에서 새로 시작합니다(D-036·D-037). 원천을 바꿔 행정안전부 보도자료 1,295건과 국회 회의록 205회의로 v9 와 같은 구성의 v10(13,501줄)을 만들었고, 4비트 QLoRA rank 16 으로 3,000스텝 학습합니다. 원본 모델도 같은 평가 경로(vLLM)로 재서 같은 쪽끼리 비교하고, 판정 규칙은 학습 전에 D-037 에 적었습니다. 평가 세트가 바뀌어 이전 환경의 점수와는 직접 비교하지 않습니다. 자세한 내용은 [research/experiments.md](research/experiments.md)에 있습니다.
 <!-- RESULTS:END -->
 
 ## 따라 하기
@@ -123,6 +123,23 @@ uv run --extra mlx python -m mlx_vlm.train --model mlx-community/Qwen3.5-4B-4bit
   --grad-checkpoint --max-seq-length 6144 --train-on-completions --output-path runs/lora
 uv run --extra mlx python -m hanparse_vl.mlx_run --model mlx-community/Qwen3.5-4B-4bit --adapter runs/lora --tag lora --prompt v4 --set dev
 uv run python -m hanparse_vl.bench score --model mlx --tag lora --set dev
+
+# 7) NVIDIA GPU(8GB, WSL2)에서 4비트 QLoRA 학습(PyTorch) → 어댑터 합치기 → vLLM 실행 → 채점(D-036·D-037)
+#    학습 환경: torch(CUDA)·transformers 5·peft·bitsandbytes·liger-kernel·easyocr / 실행 환경: vLLM
+uv run python -m hanparse_vl.mois --manifest data/manifest_mois.jsonl --out data/raw_mois   # 행정안전부 보도자료(KoOCR 과 겹치는 3건은 목록에서 뺌)
+uv run python -m hanparse_vl.align --raw data/raw_mois && uv run python -m hanparse_vl.dataset --raw data/raw_mois --out data/ds_mois
+python -m hanparse_vl.figtext --engine easyocr --ds data/ds_mois --raw data/raw_mois       # 그림 글자(EasyOCR, 같은 거름 규칙)
+python -m hanparse_vl.figcheck crops --ds data/ds_mois --raw data/raw_mois
+python -m hanparse_vl.figcheck read --ds data/ds_mois --model <Qwen3.5-4B 폴더>             # 같은 그림을 원본 모델로 다시 읽기(vLLM)
+python -m hanparse_vl.figcheck apply --ds data/ds_mois                                      # 두 OCR 이 맞는 그림만 글자 정답
+uv run python -m hanparse_vl.sft --ds data/ds_mois --extra data/ds_asm data/charts data/hw2 data/tsyn data/charts_pie \
+  data/tlong:2 data/exam2:2 data/photo_print:2 data/charts3 --prompt v4 --out data/sft_v10
+python -m hanparse_vl.torch_train --model <Qwen3.5-4B 폴더> --data data/sft_v10 --output-path runs/e020 \
+  --iters 3000 --learning-rate 1e-4 --warmup 50 --min-lr 1e-5 --lora-rank 16 --lora-alpha 32 --seed 20
+python -m hanparse_vl.merge_lora --model <Qwen3.5-4B 폴더> --adapter runs/e020/step_0003000 --out <합친 모델 폴더>
+python -m hanparse_vl.vllm_run --model <합친 모델 폴더> --tag e020 --set dev_mois asm hw2 chart2 koocr_s5 --prompt v4
+uv run python -m hanparse_vl.bench score --model vllm --tag e020 --set dev_mois
+uv run python -m hanparse_vl.koocr score --model vllm --tag e020 --set koocr_s5
 ```
 
 KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) 를 `data/koocr` 에 받고 `python -m hanparse_vl.koocr setup` 으로 채점기 환경을 만든 뒤 `python -m hanparse_vl.koocr gt` → `mlx_run --set koocr` → `koocr score` 순서로 잽니다(평가 전용, 학습에 쓰지 않음). 이 프로젝트는 AI Hub 자료를 쓰지 않으므로, 채점은 공식 전체 점수와 함께 벤치마크 안의 AI Hub 출처 쪽을 뺀 점수(`_noaihub`)도 냅니다(D-025).
@@ -148,7 +165,13 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 | `hanparse_vl/handwriting.py` | OFL 한국어 손글씨체로 손편지 모양 합성 데이터(편지지·줄·글자 흔들기·잉크·잡음) |
 | `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
 | `hanparse_vl/mlx_run.py` | MLX 로 모델(+LoRA 어댑터)을 평가 쪽마다 실행해 채점용 예측 파일 생성 |
+| `hanparse_vl/mois.py` | 행정안전부 보도자료에서 같은 이름의 HWPX+PDF 첨부 짝 수집(공공누리 0·1유형, 요청 간 1초), 목록 그대로 다시 받기 |
+| `hanparse_vl/torch_train.py` | NVIDIA GPU 8GB 에서 4비트 NF4 QLoRA 학습: 답에만 손실, 융합 손실·체크포인팅, 이어하기, 종료 신호를 받으면 저장 |
+| `hanparse_vl/merge_lora.py` | LoRA 어댑터를 bf16 원본에 합쳐 한 폴더로(평가·공개용) |
+| `hanparse_vl/vllm_run.py` | vLLM(실행 때 FP8)으로 평가 쪽마다 실행해 채점용 예측 파일 생성. 되풀이 멈춤은 mlx_run 과 같은 규칙 |
+| `hanparse_vl/figcheck.py` | EasyOCR 그림 글자를 원본 모델로 한 번 더 읽어, 두 OCR 의 글자 구성이 맞는 그림만 글자 정답으로 |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
+| `data/manifest_mois.jsonl`, `data/manifest_asm.jsonl` | E-020 부터 쓴 행정안전부 보도자료 1,295건·국회 회의록 205회의 목록 |
 | `research/` | 연구 일지·실험 기록·관련 연구 정리 |
 
 ## 데이터와 라이선스
@@ -157,6 +180,7 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 - **원본 문서**: [대한민국 정책브리핑](https://www.korea.kr) 보도자료 첨부입니다.
   - 보도자료마다 공공누리 유형이 다릅니다. "텍스트에 한하여" 제0유형 또는 제1유형(출처표시)이 표시된 문서만 씁니다. 2~4유형과 미부착 문서는 받지 않습니다.
   - **사진·이미지 등은 별도 저작권**입니다. 그래서 이 레포는 원본 파일·쪽 이미지·정답 텍스트를 올리지 않습니다. 목록과 재현 스크립트만 둡니다.
+- **E-020 부터의 원본 문서**: [행정안전부](https://www.mois.go.kr) 보도자료 첨부(본문에 공공누리 제0·1유형이 표시된 글만)와 국회 회의록(공공누리 제1유형)입니다. 같은 이유로 목록만 둡니다.
 - 학습한 모델과 데이터셋을 공개할 때의 범위는 연구 일지에 결정과 함께 기록합니다.
 
 ## 출처 표시
