@@ -144,6 +144,32 @@ def vision_ocr(images) -> list[list[list]]:
     return out
 
 
+_EASY = None
+
+
+def easyocr_ocr(images) -> list[list[list]]:
+    """vision_ocr 와 같은 형식을 EasyOCR(한국어+영어)로 낸다. macOS 가 아닌 PC 용(D-037).
+    EasyOCR 상자(픽셀, 원점 왼쪽 위 네 꼭짓점)를 감싸는 사각형으로 바꿔 원점 왼쪽 아래 0~1 좌표로 둔다.
+    모델 파일은 미리 받아 둔 것만 쓴다(download_enabled=False)."""
+    import numpy as np
+    global _EASY
+    if _EASY is None:
+        import easyocr
+        _EASY = easyocr.Reader(["ko", "en"], download_enabled=False, verbose=False)
+    out = []
+    for im in images:
+        W, H = im.size
+        obs = []
+        for pts, text, conf in _EASY.readtext(np.asarray(im), batch_size=16):
+            if conf < MIN_CONF or not text.strip():
+                continue
+            xs = [float(p[0]) for p in pts]; ys = [float(p[1]) for p in pts]
+            obs.append([str(text), round(min(xs) / W, 5), round(1 - max(ys) / H, 5),
+                        round((max(xs) - min(xs)) / W, 5), round((max(ys) - min(ys)) / H, 5), round(float(conf), 3)])
+        out.append(obs)
+    return out
+
+
 def render_figures(page, boxes: list[list[float]], max_scale: float = 5.0):
     """그림 상자마다 PDF 영역을 그 안 이미지의 원본 해상도(배율 2~max_scale)로 그린다."""
     import pypdfium2.raw as pdfium_c
@@ -170,9 +196,13 @@ def main() -> None:
     ap.add_argument("--raw", default="data/raw")
     ap.add_argument("--page-scale", type=float, default=2.0, help="dataset.py 가 쪽 이미지를 그린 배율(px/pt)")
     ap.add_argument("--min-px", type=float, default=12.0, help="쪽 이미지에서 이보다 낮은 글줄은 뺀다")
+    ap.add_argument("--engine", default="vision", choices=["vision", "easyocr"],
+                    help="OCR 엔진: vision(macOS 내장) 또는 easyocr(다른 PC, D-037). 조각 캐시 파일이 엔진마다 다르다")
     a = ap.parse_args()
     ds, raw = Path(a.ds), Path(a.raw)
-    cache_f = ds / "figtext_v3.jsonl"  # OCR 조각 그대로(v3). v2 는 줄로 묶은 글만 남겨 다시 묶을 수 없었다
+    ocr = vision_ocr if a.engine == "vision" else easyocr_ocr
+    # OCR 조각 그대로(v3). v2 는 줄로 묶은 글만 남겨 다시 묶을 수 없었다. 엔진이 다르면 조각도 달라 캐시를 나눈다
+    cache_f = ds / ("figtext_v3.jsonl" if a.engine == "vision" else f"figtext_{a.engine}.jsonl")
     cache = {}
     if cache_f.exists():
         for line in open(cache_f):
@@ -192,7 +222,7 @@ def main() -> None:
                     try:
                         page = pdf[r["page"] - 1]
                         crops = render_figures(page, boxes)
-                        res = vision_ocr([im for im, _ in crops])
+                        res = ocr([im for im, _ in crops])
                         cache[r["id"]] = [{"bbox": bx, "obs": obs, "scale": round(sc, 2)}
                                           for bx, obs, (_, sc) in zip(boxes, res, crops)]
                         for im, _ in crops:
@@ -212,7 +242,7 @@ def main() -> None:
                     text = xy_order(seen)
                     # 읽을 수 없는 작은 글씨가 30% 넘게 빠지면 정답이 반쪽이 된다(제목만 남음) → 그림 전체를 빈 블록으로
                     kept = keep_text(text) and n_seen >= 0.7 * n_all
-                    e["text"], e["ocr"] = (text if kept else ""), "vision"
+                    e["text"], e["ocr"] = (text if kept else ""), a.engine
                     e.pop("ocr_raw", None)
                     texts.append(e["text"])
                     n_ocr += bool(text); n_kept += kept

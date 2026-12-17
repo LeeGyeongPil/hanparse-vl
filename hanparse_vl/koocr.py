@@ -7,6 +7,8 @@
   uv run --extra mlx python -m hanparse_vl.mlx_run ... --set koocr_s5 --tag <이름>
   uv run python -m hanparse_vl.koocr score --tag <이름> --set koocr_s5 [--python data/koocr/.venv/bin/python] [--timeout 3600]
   uv run python -m hanparse_vl.koocr exclude                           → data/koocr_exclude.txt(수집에서 뺄 문서 번호)
+  uv run python -m hanparse_vl.koocr overlap --raw data/raw_mois --out data/raw_mois_koocr_overlap.tsv   → 번호 체계가 다른 원천에서 같은 문서 찾기
+  python -m hanparse_vl.koocr score --model vllm --tag <이름> --set koocr_s5   → vllm_run 예측 채점
 
 - 제출 텍스트: 우리 출력에서 설명 `<desc>` 를 빼고, 그림 블록 표시는 벗겨 그 안 글자만 남긴다(채점기는 HTML 표만 표로 읽고
   나머지 태그는 지운다).
@@ -100,11 +102,11 @@ def _run_scorer(tag: str, sub: Path, dump: Path, env_py: str, root: Path, timeou
     return out + "\n" + total
 
 
-def score(tag: str, gset: str, python: str, root: Path, timeout: float = 3600) -> None:
+def score(tag: str, gset: str, python: str, root: Path, timeout: float = 3600, model: str = "mlx") -> None:
     if not Path(python).exists() and not shutil.which(python):
         raise SystemExit(f"채점기 파이썬이 없다: {python}\n먼저 `python -m hanparse_vl.koocr setup` 으로 환경을 만든다.")
     gt = json.load(open(gt_file(gset)))
-    pdir = pred_dir("mlx", tag)
+    pdir = pred_dir(model, tag)
     skip = third_party_ids(root)
     # resolve() 는 venv 링크를 풀어 버린다. PATH 로 찾은 이름은 절대경로로(score.sh 는 PATH=/usr/bin:/bin 으로 돈다)
     env_py = str(Path(python).absolute()) if Path(python).exists() else (shutil.which(python) or python)
@@ -181,6 +183,51 @@ def exclude(root: Path, out: Path) -> None:
     print(f"{len(ids)} ids → {out}")
 
 
+def _truth_cells(t: dict) -> list[str]:
+    out = []
+    if t.get("type") == "table_grid":
+        for row in t.get("rows", []):
+            out += [c.get("text", "") for c in row if isinstance(c, dict)]
+    for k in ("elements", "blocks"):
+        for e in t.get(k, []) or []:
+            if isinstance(e, dict) and isinstance(e.get("text"), str):
+                out.append(e["text"])
+    return out
+
+
+def overlap(root: Path, raws: list[str], slices: list[str], min_len: int, threshold: float, out: Path | None) -> None:
+    """번호 체계가 다른 원천(행정안전부 등)에서 벤치마크와 같은 문서를 글로 찾는다(D-037).
+    벤치마크 정답의 긴 칸 글(canon, min_len 자 이상)이 받은 HWPX 글에 통째로 든 비율이 threshold 이상이면 겹침이다.
+    결과(벤치마크 id, 문서 폴더, 일치율)의 문서는 학습에서 뺀다."""
+    from .align import hwp_blocks
+    from .bench import canon
+    pages = []
+    for l in open(root / "manifest.jsonl", encoding="utf-8"):
+        r = json.loads(l)
+        if r["slice"] in slices:
+            cells = [c for c in {canon(x) for x in _truth_cells(r["truth"])} if len(c) >= min_len]
+            if cells:
+                pages.append((r["id"], cells))
+    hits, n = [], 0
+    for raw in raws:
+        for d in sorted(p for p in Path(raw).iterdir() if (p / "meta.json").exists() and (p / "doc.hwpx").exists()):
+            try:
+                text = canon("".join(b["text"] for b in hwp_blocks(d / "doc.hwpx")))
+            except Exception as e:  # 읽기 실패한 문서는 건너뛴다
+                print(f"skip {d}: {type(e).__name__}", file=sys.stderr)
+                continue
+            n += 1
+            for pid, cells in pages:
+                r = sum(c in text for c in cells) / len(cells)
+                if r >= threshold:
+                    hits.append((pid, str(d), round(r, 3)))
+    lines = ["\t".join(map(str, h)) for h in hits]
+    if out:
+        out.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    print("\n".join(lines))
+    print(f"{len(pages)} benchmark pages vs {n} docs: {len(hits)} hits ({len({h[1] for h in hits})} docs)", file=sys.stderr)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(ROOT))
@@ -191,17 +238,23 @@ def main() -> None:
     s = sp.add_parser("score"); s.add_argument("--tag", required=True); s.add_argument("--set", default="koocr")
     s.add_argument("--python", default="data/koocr/.venv/bin/python", help="채점기 requirements 가 설치된 파이썬")
     s.add_argument("--timeout", type=float, default=3600, help="채점기 한 번의 제한 시간(초)")
+    s.add_argument("--model", default="mlx", help="예측 폴더의 실행기 이름(mlx_run → mlx, vllm_run → vllm)")
     st = sp.add_parser("setup"); st.add_argument("--python", default="3.13", help="venv 파이썬 버전")
     st.add_argument("--force", action="store_true", help="이미 있어도 다시 만든다")
     e = sp.add_parser("exclude"); e.add_argument("--out", default="data/koocr_exclude.txt")
+    o = sp.add_parser("overlap"); o.add_argument("--raw", nargs="+", required=True)
+    o.add_argument("--slices", nargs="*", default=["tables"]); o.add_argument("--min-len", type=int, default=10)
+    o.add_argument("--threshold", type=float, default=0.5); o.add_argument("--out")
     a = ap.parse_args()
     root = Path(a.root)
     if a.cmd == "gt":
         build_gt(root, a.per_slice, a.slices, a.name)
     elif a.cmd == "score":
-        score(a.tag, a.set, a.python, root, a.timeout)
+        score(a.tag, a.set, a.python, root, a.timeout, a.model)
     elif a.cmd == "setup":
         setup(root, a.python, a.force)
+    elif a.cmd == "overlap":
+        overlap(root, a.raw, a.slices, a.min_len, a.threshold, Path(a.out) if a.out else None)
     else:
         exclude(root, Path(a.out))
 
