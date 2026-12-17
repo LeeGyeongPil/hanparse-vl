@@ -18,6 +18,8 @@
 - 저장: --save-every 스텝마다 <out>/step_NNNNNNN/(PEFT 어댑터)와 <out>/state.pt(옵티마이저·스케줄·난수·위치).
   --resume 이면 state.pt 와 그 스텝 어댑터에서 이어 간다(이미 쓴 쪽은 다시 보지 않는다).
   SIGTERM·SIGINT 를 받으면 그 스텝을 저장하고 끝낸다(E-018 은 밖에서 온 종료 신호로 저장 없이 끊겼다).
+- 이어 학습: --init-adapter <step 폴더> 는 그 어댑터 가중치로 시작하되 옵티마이저·학습률 일정은 새로 시작한다.
+  --start-pos N 은 순열의 N 번째 쪽부터 쓴다(앞 실행과 같은 씨앗이면 앞 실행이 쓴 쪽을 건너뛴다). --resume 이 먼저다.
 - 기록: <out>/train_log.jsonl — 스텝마다 손실·학습률·토큰·시간·최대 메모리, --steps-per-eval 마다 검증 손실.
 """
 from __future__ import annotations
@@ -125,6 +127,8 @@ def main() -> None:
     ap.add_argument("--val-batches", type=int, default=20)
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--init-adapter", help="이 어댑터 폴더(step_NNNNNNN)의 가중치로 시작(옵티마이저·일정은 새로)")
+    ap.add_argument("--start-pos", type=int, default=0, help="순열에서 처음 쓸 위치(앞 실행의 끝 pos)")
     a = ap.parse_args()
 
     import torch
@@ -163,8 +167,19 @@ def main() -> None:
     opt = torch.optim.AdamW(params, lr=a.learning_rate, weight_decay=a.weight_decay)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lr_lambda(a.warmup, a.iters, a.min_lr / a.learning_rate))
 
-    step, pos, skipped, oom = 0, 0, 0, 0
-    if a.resume and (out / "state.pt").exists():
+    step, pos, skipped, oom = 0, a.start_pos, 0, 0
+    resuming = a.resume and (out / "state.pt").exists()
+    if a.init_adapter and not resuming:
+        ini = json.loads((Path(a.init_adapter) / "adapter_config.json").read_text())
+        if (ini["r"], ini["lora_alpha"]) != (a.lora_rank, a.lora_alpha):
+            raise SystemExit(f"--init-adapter 의 rank/alpha {ini['r']}/{ini['lora_alpha']} ≠ {a.lora_rank}/{a.lora_alpha}")
+        res = set_peft_model_state_dict(model, load_file(str(Path(a.init_adapter) / "adapter_model.safetensors")))
+        if getattr(res, "unexpected_keys", None):
+            raise SystemExit(f"--init-adapter 키가 맞지 않음: {res.unexpected_keys[:3]}")
+        zero_b = [n for n, p in model.named_parameters() if "lora_B" in n and not p.detach().any()]
+        if zero_b:  # 새로 만든 lora_B 는 0 이다: 남아 있으면 가중치가 다 들어가지 않은 것
+            raise SystemExit(f"--init-adapter 를 받지 못한 층 {len(zero_b)}개: {zero_b[:2]}")
+    if resuming:
         st = torch.load(out / "state.pt", map_location="cpu", weights_only=False)
         set_peft_model_state_dict(model, load_file(str(out / f"step_{st['step']:07d}" / "adapter_model.safetensors")))
         opt.load_state_dict(st["opt"]); sched.load_state_dict(st["sched"])
