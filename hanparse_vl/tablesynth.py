@@ -17,6 +17,11 @@
   열(왼쪽 머리 열 포함)이 11개 이상이면 가로 쪽을 먼저 쓰며 글자가 표 전체를 한 쪽에 담을 만큼 작아진다(최소 12px, 안 되면 구조를
   다시 뽑는다). 정답 길이는 3,000~5,500자만 받는다(보통 모드는 4,500자 이하). id 는 tlong_<split>_<i:05d>,
   기본 출력은 data/tlong. 켜지 않으면 보통 모드의 출력은 한 바이트도 바뀌지 않는다.
+- 고르지 않은 머리(--irregular, D-040): 실제 통계표는 윗칸마다 아랫칸이 다르다(연도 열은 머리 높이 전체를 덮는 한 열이고
+  끝의 '전년대비'만 증감·증감률로 나뉨, 평일·토요일·일요일 × 지표 × 연도 쌍 등). 열 머리를 나무로 만들어, 아랫칸이 없는 이름은
+  남은 머리 높이 전체를 rowspan 으로 덮고 아랫칸이 있으면 그 잎 수만큼 colspan 한다. 행 머리·값·테두리 규칙은 보통 모드와 같다.
+- 그리기 배율(--scale, D-040): 쪽 크기·글자 크기·선 두께·흐림을 함께 늘린다(1.39 ≈ A4 200dpi, 공개 벤치마크 쪽과 같은 크기).
+  두 옵션 모두 켜지 않으면 출력은 한 바이트도 바뀌지 않는다. --prefix 로 쪽 id 앞부분을 바꾼다(씨앗도 id 로 정해진다).
 - 출력: <out>/{train,val}.jsonl(sft.py --extra 형식), <out>/img/<id>.png, <out>/stats.json
 """
 from __future__ import annotations
@@ -114,7 +119,16 @@ FONT_GLOBS = ["/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fon
               "/usr/share/fonts/**/Nanum*.ttf", "/usr/share/fonts/**/NotoSansCJK*.tt[cf]"]
 # 나눔명조(NanumMyeongjo.ttc)는 21px 근처에서 숫자 7 의 획이 끊겨 그려져(글꼴 안 비트맵) 뺐다.
 PAGE = (1190, 1682)
+SCALE = 1.0  # --scale: 쪽·글자·선을 함께 늘리는 배율(1.0 이면 예전과 같다)
 _FONTS: list[str] | None = None
+# 고르지 않은 머리(--irregular) 어휘
+YEARS = [str(y) for y in range(2013, 2026)]
+CHANGE_GROUPS = [("전년대비", ["증감", "증감률"]), ("전년 대비", ["증감", "증감률(%)"]), ("증감", ["차이", "%"]),
+                 ("전년동기대비", ["증감", "증감률"])]
+SPLIT_TOP = [["평일", "토요일", "일요일"], ["남자", "여자"], ["도시", "농촌"], ["상반기", "하반기"], ["수도권", "비수도권"]]
+MEASURE_SUB = [["평균시간", "행위자 비율", "행위자 평균시간"], ["인원", "비율"], ["금액", "구성비"], ["건수", "증감률"],
+               ["사업체수", "종사자수"]]
+YEAR_PAIR = [["2019", "2024"], ["2023", "2024"], ["전년", "금년"], ["2024", "2025"]]
 
 
 def usable_fonts() -> list[str]:
@@ -180,9 +194,144 @@ def leaf_kind(name: str, rng: random.Random) -> str:
     return rng.choice(["count", "count", "count", "dec2"]) if name not in ("인원", "건수", "가구수") else "count"
 
 
-def make_table(rng: random.Random, wide: bool, long: bool = False) -> dict:
+def col_tree_irregular(rng: random.Random) -> list[tuple]:
+    """고르지 않은 열 머리 나무: [(이름, [아랫칸…]), …]. 아랫칸이 빈 목록이면 잎(남은 머리 높이 전체를 덮는 한 열)."""
+    kind = rng.choice(["years", "years", "groups", "split"])
+    if kind == "years":                          # 연도 잎 + 몇몇 연도에 구성비 + 끝의 증감 묶음
+        n = rng.randint(3, 9)
+        st = rng.randint(0, len(YEARS) - n)
+        share = rng.random() < 0.35
+        nodes = []
+        for i, y in enumerate(YEARS[st:st + n]):
+            if share and i in (0, n - 1):
+                nodes.append((y, [("값", []), ("구성비", [])]) if rng.random() < 0.5 else (y, [("", []), ("구성비", [])]))
+            else:
+                nodes.append((y, []))
+        if rng.random() < 0.8:
+            g, kids = rng.choice(CHANGE_GROUPS)
+            nodes.append((g, [(k, []) for k in kids]))
+        return [(nm if nm else "", ch) for nm, ch in nodes]
+    if kind == "groups":                         # 윗칸마다 아랫칸이 있거나 없거나
+        top = rng.choice(COL_TOP)
+        out = []
+        for t in top:
+            if rng.random() < 0.55:
+                sub = rng.choice([s for s in COL_SUB if not set(s) & set(top)])
+                out.append((t, [(s, []) for s in sub]))
+            else:
+                out.append((t, []))
+        if all(not k for _, k in out):
+            out[-1] = (out[-1][0], [(s, []) for s in rng.choice(COL_SUB) if s not in top])
+        return out
+    tops = rng.choice(SPLIT_TOP)                 # 나눔 × 지표(일부는 연도 쌍으로 다시 나뉨)
+    subs, pair = rng.choice(MEASURE_SUB), rng.choice(YEAR_PAIR)
+    deep = [rng.random() < 0.6 for _ in subs]
+    if not any(deep):
+        deep[0] = True
+    inner = [(m, [(y, []) for y in pair] if d else []) for m, d in zip(subs, deep)]
+    return [(t, inner) for t in tops]
+
+
+def _depth(nodes: list[tuple]) -> int:
+    return 1 + max((_depth(k) for _, k in nodes if k), default=0)
+
+
+def _leaves(nodes: list[tuple]) -> list[str]:
+    return [x for nm, k in nodes for x in (_leaves(k) if k else [nm])]
+
+
+def _leaf_paths(nodes: list[tuple], pre: tuple = ()) -> list[tuple]:
+    return [p for nm, k in nodes for p in (_leaf_paths(k, pre + (nm,)) if k else [pre + (nm,)])]
+
+
+def _path_kind(path: tuple, rng: random.Random) -> str:
+    """잎 값의 종류: 연도·쌍 이름이 아닌 가장 아래 이름(지표)으로 정한다(예: 증감률 > 2019 → 증감률)."""
+    names = [x for x in path if x and x not in YEARS and x not in {y for p in YEAR_PAIR for y in p} and x != "값"]
+    if not names:
+        return rng.choice(["count", "count", "dec2"])
+    nm = names[-1]
+    if "비율" in nm or "%" == nm or "구성비" in nm:
+        return "ratio"
+    if "증감" in nm or "차이" == nm:
+        return "rate"
+    return leaf_kind(nm, rng)
+
+
+def _tree_cells(nodes: list[tuple], depth: int, c0: int, n_head: int, lab) -> list[dict]:
+    out, c = [], c0
+    for nm, kids in nodes:
+        if kids:
+            w = len(_leaves(kids))
+            out.append(cell(depth, c, lab(nm), 1, w))
+            out += _tree_cells(kids, depth + 1, c, n_head, lab)
+            c += w
+        else:
+            out.append(cell(depth, c, lab(nm), n_head - depth, 1))
+            c += 1
+    return out
+
+
+def _make_table_irregular(rng: random.Random, wide: bool) -> dict:
+    """make_table 과 같은 모양의 결과를 고르지 않은 열 머리로 만든다(행 머리·값은 보통 모드와 같은 규칙)."""
+    for _ in range(30):
+        tree = col_tree_irregular(rng)
+        if 3 <= len(_leaves(tree)) <= (16 if wide else 10):
+            break
+    english = rng.random() < 0.15
+    two_level = rng.random() < 0.55
+    if two_level:
+        key = rng.choice(list(ROW_TREES))
+        tree_r = ROW_TREES[key]
+        groups = rng.sample(list(tree_r), rng.randint(2, min(4, len(tree_r))))
+        rows = [(g, [c for c in tree_r[g][:rng.randint(2, len(tree_r[g]))]]) for g in groups]
+        layout = rng.choice(["span", "span", "indent"])
+    else:
+        key = rng.choice(list(ROW_FLAT))
+        voc = ROW_FLAT[key]
+        n = rng.randint(4, min(len(voc), 16 if wide else 12))
+        st = rng.randint(0, len(voc) - n)
+        rows = [(x, []) for x in (voc[st:st + n] if key in ("연도", "월", "분기", "연령", "소득분위") else rng.sample(voc, n))]
+        layout = "flat"
+    total = rng.random() < 0.6
+    n_stub = 2 if layout == "span" else 1
+    n_head = _depth(tree)
+    leaves = _leaves(tree)
+    cols = n_stub + len(leaves)
+    lab = lambda t: f"{t}<br>{ENGLISH[t]}" if english and t in ENGLISH else t
+    corner = rng.choice(CORNERS).format(k=key)
+    cells = [cell(0, 0, lab(corner), n_head, n_stub)] + _tree_cells(tree, 0, n_stub, n_head, lab)
+    kinds = [_path_kind(p, rng) for p in _leaf_paths(tree)]
+    mag = 10 ** rng.randint(2, 6)
+    neg = rng.choice(["-", "-", "△", "▽"])
+    r, grp, indent = n_head, [], set()
+
+    def value_row(r):
+        return [cell(r, n_stub + j, fmt_value(rng, k, mag, neg)) for j, k in enumerate(kinds)]
+
+    if total:
+        cells.append(cell(r, 0, rng.choice(TOTALS), 1, n_stub)); cells += value_row(r); r += 1
+    for g, kids in rows:
+        if layout == "span":
+            cells.append(cell(r, 0, g, len(kids), 1))
+            grp.append((r, r + len(kids)))
+            for kid in kids:
+                cells.append(cell(r, 1, kid)); cells += value_row(r); r += 1
+        else:
+            start = r
+            cells.append(cell(r, 0, g)); cells += value_row(r); r += 1
+            for kid in kids:
+                cells.append(cell(r, 0, kid)); indent.add(r); cells += value_row(r); r += 1
+            if kids:
+                grp.append((start, r))
+    return {"cells": cells, "rows": r, "cols": cols, "n_head": n_head, "n_stub": n_stub, "groups": grp,
+            "indent": indent, "key": key, "english": english}
+
+
+def make_table(rng: random.Random, wide: bool, long: bool = False, irregular: bool = False) -> dict:
     """무작위 표 구조와 값. 돌려주는 것: cells(격자 칸), n_head(머리 행 수), n_stub(왼쪽 머리 열 수), rows, cols,
     groups(대분류 묶음의 [시작 행, 끝 행) — 경계 가로선용), indent(들여쓸 행), english(영문 병기 여부)."""
+    if irregular:
+        return _make_table_irregular(rng, wide)
     levels = col_tree(rng, wide)
     n_leaf = lambda lv: math.prod(len(x) for x in lv)
     if long:                                                    # 데이터 열이 8~16개가 될 때까지 다시 뽑는다
@@ -309,10 +458,11 @@ def draw_page(t: dict, texts: dict, rng: random.Random, path: Path, long: bool =
     글자를 12px 까지 줄이며 칸 안쪽 여백도 줄여 한 쪽에 담는다."""
     fonts = usable_fonts()
     fpath = rng.choice(fonts)
-    size = rng.randint(15, 22)
-    pages = (PAGE[::-1], PAGE) if long and t["cols"] >= 11 else (PAGE, PAGE[::-1])
+    size = round(rng.randint(15, 22) * SCALE)
+    pg = (round(PAGE[0] * SCALE), round(PAGE[1] * SCALE))
+    pages = (pg[::-1], pg) if long and t["cols"] >= 11 else (pg, pg[::-1])
     for page in pages:
-        for s in range(size, 11 if long else 12, -1):
+        for s in range(size, round((11 if long else 12) * SCALE), -1):
             font = ImageFont.truetype(fpath, s)
             pad = max(4, s // 3) if long else max(6, s // 2)
             W, H = layout(t, font, pad)
@@ -350,7 +500,7 @@ def _render(t, texts, rng, path, page, font, fpath, pad, W, H, margin) -> bool:
     style = rng.choice(["grid", "grid", "stat", "stat_open"])
     body_v = style == "grid" or rng.random() < 0.5            # 본문 세로선
     every_row = style == "grid" or (style == "stat" and rng.random() < 0.5)
-    thin, thick = 1, rng.choice([2, 3])
+    thin, thick = max(1, round(SCALE)), round(rng.choice([2, 3]) * SCALE)
     if head_fill:
         d.rectangle([X[0], Y[0], X[-1], Y[nh]], fill=head_fill)
     occ = {}                                                     # 격자 칸 → 덮는 병합 칸
@@ -407,16 +557,16 @@ def _render(t, texts, rng, path, page, font, fpath, pad, W, H, margin) -> bool:
         d.text((tx, y), note, font=font, fill=ink)
         y += int(s * 1.5)
     if rng.random() < 0.3:
-        im = im.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 0.7)))
+        im = im.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 0.7) * SCALE))
     im.save(path)
     return True
 
 
 # ---------------- 쪽 ----------------
-def make_page(pid: str, img_dir: Path, rng: random.Random, long: bool = False) -> dict | None:
+def make_page(pid: str, img_dir: Path, rng: random.Random, long: bool = False, irregular: bool = False) -> dict | None:
     for _ in range(60 if long else 6):
         wide = True if long else rng.random() < 0.6
-        t = make_table(rng, wide, long)
+        t = make_table(rng, wide, long, irregular)
         if sum(1 for c in t["cells"] if c["r"] >= t["n_head"]) > (1000 if long else 260):
             continue
         if long and not (LONG_ROWS[0] <= t["rows"] - t["n_head"] <= LONG_ROWS[1]
@@ -450,9 +600,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=None, help="기본 data/tsyn (--long 이면 data/tlong)")
     ap.add_argument("--long", action="store_true", help="긴 표 모드: 본문 25~60행 × 데이터 열 8~16개, 정답 3,000~5,500자")
+    ap.add_argument("--irregular", action="store_true", help="고르지 않은 열 머리(D-040)")
+    ap.add_argument("--scale", type=float, default=1.0, help="쪽·글자·선 배율(1.39 ≈ A4 200dpi)")
+    ap.add_argument("--prefix", default=None, help="쪽 id 앞부분(기본 tsyn 또는 tlong)")
     ap.add_argument("--train", type=int, default=1000)
     ap.add_argument("--val", type=int, default=40)
     a = ap.parse_args()
+    global SCALE
+    SCALE = a.scale
     out = Path(a.out or ("data/tlong" if a.long else "data/tsyn"))
     (out / "img").mkdir(parents=True, exist_ok=True)
     if not usable_fonts():
@@ -461,9 +616,9 @@ def main() -> None:
     for split, n in (("train", a.train), ("val", a.val)):
         rows = []
         for i in range(n):
-            pid = f"{'tlong' if a.long else 'tsyn'}_{split}_{i:05d}"
+            pid = f"{a.prefix or ('tlong' if a.long else 'tsyn')}_{split}_{i:05d}"
             rng = random.Random(int(hashlib.sha1(pid.encode()).hexdigest(), 16))
-            r = make_page(pid, out / "img", rng, a.long)
+            r = make_page(pid, out / "img", rng, a.long, a.irregular)
             if r:
                 rows.append({**r, "split": split})
         with open(out / f"{split}.jsonl", "w") as f:
