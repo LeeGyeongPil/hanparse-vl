@@ -19,16 +19,19 @@ import argparse, json, os, time
 from pathlib import Path
 
 from .bench import PROMPT_DEFAULT, PROMPTS, gt_file, pred_dir
-from .loop import deloop, tail_loop
+from .loop import cut_char_loop, deloop, tail_char_loop, tail_loop
 from .torch_train import MAX_PIXELS, prompt_text
 
 
-def loop_cut(tok, ids: list[int], every: int = 64) -> tuple[str, bool]:
-    """64 토큰마다 앞부분을 풀어 되풀이를 보고, 처음 걸린 곳에서 멈춘 글을 준다."""
+def loop_cut(tok, ids: list[int], every: int = 64, in_line: bool = True) -> tuple[str, bool]:
+    """64 토큰마다 앞부분을 풀어 되풀이를 보고, 처음 걸린 곳에서 멈춘 글을 준다.
+    in_line 이면 줄 안 되풀이(loop.tail_char_loop, D-041)도 본다."""
     for k in range(every, len(ids) + 1, every):
         text = tok.decode(ids[:k], skip_special_tokens=True)
         if tail_loop(text):
             return deloop(text), True
+        if in_line and tail_char_loop(text):
+            return cut_char_loop(text), True
     return tok.decode(ids, skip_special_tokens=True), False
 
 

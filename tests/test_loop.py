@@ -1,4 +1,21 @@
-from hanparse_vl.loop import deloop, tail_loop
+from hanparse_vl.loop import cut_char_loop, deloop, tail_char_loop, tail_loop
+
+
+def test_in_line_cell_loop_is_cut():
+    head = "관보\n\n<table>\n<tr><th rowspan=\"2\">구분</th>"
+    t = head + "<th rowspan=\"2\"></th>" * 300 + "<th rows"
+    hit = tail_char_loop(t)
+    assert hit is not None
+    out = cut_char_loop(t)
+    assert out.startswith(head) and len(out) < len(head) + 60
+
+
+def test_real_rows_and_leaders_are_kept():
+    row = "<tr>" + "<td></td>" * 30 + "</tr>"            # 빈 칸 30개(270자): 실제 표에서 나올 수 있음
+    dots = "목차 " + "·" * 200 + " 3"                    # 한 글자 점선은 조각 길이 4 미만
+    nums = "<tr>" + "".join(f"<td>{i}</td>" for i in range(60)) + "</tr>"
+    for t in (row, dots, nums, "본문\n" + row * 3):
+        assert tail_char_loop(t) is None and cut_char_loop(t) == t
 
 
 def test_single_line_loop_is_cut():

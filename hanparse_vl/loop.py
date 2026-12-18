@@ -27,6 +27,31 @@ def tail_loop(text: str, min_repeat: int = 4, max_period: int = 30) -> tuple[int
     return None
 
 
+def tail_char_loop(text: str, min_repeat: int = 40, min_unit: int = 4, max_unit: int = 120,
+                   min_span: int = 600) -> tuple[int, int] | None:
+    """마지막 줄(쓰다 만 줄 포함) 끝에서 같은 글 조각(min_unit~max_unit 자)이 min_repeat 번 이상, min_span 자 이상
+    잇달아 되풀이되면 (되풀이가 시작하는 글 위치, 조각 길이)를 준다(D-041). 줄 단위 감지(tail_loop)는 한 줄 안에서
+    `<th rowspan="2"></th>` 같은 칸을 답 길이 상한까지 되풀이하는 것을 잡지 못했다(E-023 관보 표). 실제 표 한 행에
+    같은 칸이 40번 넘게, 600자 넘게 이어지는 일은 없다고 본다."""
+    start = text.rfind("\n") + 1
+    line = text[start:]
+    n = len(line)
+    for u in range(min_unit, min(max_unit, n // min_repeat) + 1):
+        unit = line[n - u:]
+        k = 1
+        while n - (k + 1) * u >= 0 and line[n - (k + 1) * u: n - k * u] == unit:
+            k += 1
+        if k >= min_repeat and k * u >= min_span:
+            return start + n - k * u, u
+    return None
+
+
+def cut_char_loop(text: str, **kw) -> str:
+    """줄 안 되풀이가 있으면 조각 하나만 남기고 그 뒤를 지운다."""
+    hit = tail_char_loop(text, **kw)
+    return text if not hit else text[: hit[0] + hit[1]]
+
+
 def deloop(text: str, min_repeat: int = 4, max_period: int = 30) -> str:
     hit = tail_loop(text, min_repeat, max_period)
     if not hit:
