@@ -36,9 +36,13 @@ The AI Hub-sourced pages in KoOCR-Bench (part of the handwriting slices) are lef
 
 ## Results so far
 
+![Nine target metrics on the new setup: base, E-020 and E-021 against their targets. E-021 passes dev text 0.988, reading order 1.000, minutes 0.983/0.995, handwriting 0.990 and chart values 0.968; dev table TEDS 0.933, chart description facts 0.911 and KoOCR-Bench 0.858 remain](docs/images/goal.en.png)
+
+*Figure 1. Target metrics on the new setup (small sets, 335 pages). The vertical tick is the target (0.90 for KoOCR-Bench, 0.95 otherwise); the right column is E-021 (bold = passes). Large-set values (272-page test split, 238-page KoOCR-Bench sample) are in the new-setup table below. Drawn by `research/plot_goal.py`.*
+
 ![60-page dev set with table labels from drawn borders: base text 0.70, tables 0.45; LoRA 300 steps 0.90, 0.71; mixed 600 steps 0.88, 0.85; table synthesis (E-014) 0.93, 0.91](docs/images/results.en.png)
 
-*Figure 1. Scores on the fixed 60-page dev set (20 table, 20 figure and 20 text pages). Table labels follow the borders drawn in the PDF (D-018). The dashed line is the 0.95 target.*
+*Figure 2. Earlier setup (MLX): scores on the fixed 60-page dev set (20 table, 20 figure and 20 text pages). Table labels follow the borders drawn in the PDF (D-018). The dashed line is the 0.95 target.*
 
 | Step | What | Result |
 |---|---|---|
