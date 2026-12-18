@@ -10,6 +10,8 @@
 - 탐욕 디코딩(temperature 0), 최대 --max-tokens 토큰. 이미 만든 쪽은 건너뛴다(이어하기). --chunk 쪽씩 묶어 돌리고 묶음마다 쓴다.
 - 되풀이 멈춤: mlx_run 은 생성 중 64 토큰마다 loop.tail_loop 를 보고 걸리면 멈췄다. vLLM 은 끝까지 만든 뒤 같은 지점
   (64 토큰마다의 앞부분)을 차례로 확인해, 처음 걸린 앞부분을 deloop 해 쓴다 — 결과 글은 멈춘 것과 같다.
+- --retry-loops R(> 1): 되풀이로 멈춘 쪽만 repetition_penalty R 로 한 번 더 탐욕 생성한다. 다시 만든 글이 되풀이 없이
+  끝나거나 더 길면 그 글을 쓴다. _stats 의 loop_first 는 첫 생성의 되풀이, loop_stop 은 쓴 글의 되풀이, retry 는 다시 만든 글을 썼는가.
 """
 from __future__ import annotations
 
@@ -46,7 +48,11 @@ def main() -> None:
     ap.add_argument("--gpu-util", type=float, default=0.80)
     ap.add_argument("--max-pixels", type=int, default=MAX_PIXELS)
     ap.add_argument("--no-loop-stop", action="store_true")
+    ap.add_argument("--retry-loops", type=float, default=0.0,
+                    help="되풀이로 멈춘 쪽을 이 repetition_penalty 로 한 번 더 생성(0 = 안 함)")
     a = ap.parse_args()
+    if a.retry_loops and (a.no_loop_stop or a.retry_loops <= 1.0):
+        raise SystemExit("--retry-loops 는 1 보다 큰 값이고 되풀이 멈춤과 함께만 쓴다")
 
     from PIL import Image
     from vllm import LLM, SamplingParams
@@ -86,17 +92,33 @@ def run_set(llm, proc_tok, prompt, sp, gset, todo, out, a) -> None:
         t0 = time.time()
         res = llm.generate(reqs, sp, use_tqdm=False)
         sec = (time.time() - t0) / len(part)
-        for pg, r in zip(part, res):
-            o = r.outputs[0]
-            ids = list(o.token_ids)
-            if a.no_loop_stop:
-                text, looped = o.text, False
-            else:
-                text, looped = loop_cut(proc_tok, ids)
+        first = []
+        for r in res:
+            ids = list(r.outputs[0].token_ids)
+            first.append((r.outputs[0].text, False) if a.no_loop_stop else loop_cut(proc_tok, ids))
+        again = [k for k, (_, looped) in enumerate(first) if looped] if a.retry_loops else []
+        second = {}
+        if again:
+            from vllm import SamplingParams
+            sp2 = SamplingParams(temperature=0.0, max_tokens=a.max_tokens, skip_special_tokens=True,
+                                 repetition_penalty=a.retry_loops)
+            for k, r2 in zip(again, llm.generate([reqs[k] for k in again], sp2, use_tqdm=False)):
+                ids2 = list(r2.outputs[0].token_ids)
+                second[k] = (*loop_cut(proc_tok, ids2), len(ids2))
+        for k, (pg, r) in enumerate(zip(part, res)):
+            ids = list(r.outputs[0].token_ids)
+            text, looped = first[k]
+            st_retry, n_gen = False, len(ids)
+            if k in second:
+                t2, l2, n2 = second[k]
+                if not l2 or len(t2) > len(text):
+                    text, looped, st_retry, n_gen = t2, l2, True, n2
             (out / f"{pg['id']}.md").write_text(text)
             st = {"id": pg["id"], "sec": round(sec, 1), "prompt_tokens": len(r.prompt_token_ids),
-                  "generation_tokens": len(ids), "hit_max": len(ids) >= a.max_tokens, "loop_stop": looped,
+                  "generation_tokens": n_gen, "hit_max": n_gen >= a.max_tokens, "loop_stop": looped,
                   "chars": len(text)}
+            if a.retry_loops:
+                st.update(loop_first=first[k][1], retry=st_retry)
             with open(out / "_stats.jsonl", "a") as fh:
                 fh.write(json.dumps(st) + "\n")
         n_tok = sum(len(r.outputs[0].token_ids) for r in res)
