@@ -58,17 +58,19 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 
 **New setup (from E-020).** Training and evaluation moved to an NVIDIA RTX 5060 8GB GPU (WSL2, PyTorch, vLLM) (D-036). With new sources, v10 (13,501 rows, same mix as v9) was rebuilt from 1,295 press releases of the Ministry of the Interior and Safety and 205 National Assembly minutes (D-037). The evaluation sets changed, so these scores are not compared with the table above; the base model (B0) is measured through the same path (vLLM) and compared page by page.
 
-| Metric (new setup, 335 pages) | Base (B0) | E-020 | Target |
-|---|---|---|---|
-| dev 60 pages: text / table TEDS / reading order | 0.706 / 0.424 / 1.000 | **0.987** / 0.931 / 1.000 | 0.95 |
-| minutes 39 pages: text / reading order | 0.596 / 0.817 | **0.989 / 0.995** | 0.95 |
-| handwriting 60 pages: text | 0.828 | **0.987** | 0.95 |
-| chart2 116 images: values / description facts | 0.563 / **0.964** | **0.956** / 0.907 | 0.95 |
-| KoOCR-Bench sample total (without AI Hub-sourced pages) | 0.621 | **0.878** | 0.90 |
-| pages stopped for repetition (of 335) | 24 | 3 | |
-| remaining gap to the target | 2.045 | **0.084** | 0 |
+| Metric (new setup) | Base (B0) | E-020 | E-021 | Target |
+|---|---|---|---|---|
+| dev 60 pages: text / table TEDS / reading order | 0.706 / 0.424 / 1.000 | 0.987 / 0.931 / 1.000 | **0.988 / 0.933** / 1.000 | 0.95 |
+| test split 272 pages: text / table TEDS (127 tables) | - | 0.972 / 0.930 | **0.979 / 0.941** | 0.95 |
+| minutes 39 pages: text / reading order | 0.596 / 0.817 | **0.989** / 0.995 | 0.983 / 0.995 | 0.95 |
+| handwriting 60 pages: text | 0.828 | 0.987 | **0.990** | 0.95 |
+| chart2 116 images: values / description facts | 0.563 / **0.964** | 0.956 / 0.907 | **0.968** / 0.911 | 0.95 |
+| KoOCR-Bench 60-page sample total (without AI Hub-sourced pages) | 0.621 | **0.878** | 0.858 | 0.90 |
+| KoOCR-Bench 238-page sample total (without AI Hub-sourced pages) | - | 0.846 | **0.849** | 0.90 |
+| pages stopped for repetition (small sets 335 / large sets 510) | 24 / - | 3 / 7 | **1 / 2** | |
+| remaining gap to the target (small sets / large sets) | 2.045 / - | **0.084** / 0.117 | 0.098 / **0.099** | 0 |
 
-E-020 trained the base Qwen3.5-4B with 4-bit QLoRA rank 16 for 3,000 steps (about 3.6 hours) and was kept under the rule written before training (D-037), so it is the first reference on the new setup. Six of the nine target metrics pass; dev table TEDS (two of 21 tables lose points), chart description facts and the KoOCR-Bench total remain. It saw only 22% of the training rows, so the next run (E-021) continues from E-020 for 6,000 more steps on pages it has not seen (D-038). Details: [research/experiments.md](research/experiments.md) (Korean).
+E-020 trained the base Qwen3.5-4B with 4-bit QLoRA rank 16 for 3,000 steps (about 3.6 hours) and was kept under the rule written before training (D-037), becoming the first reference on the new setup. E-021 continued from E-020 for 6,000 more steps (about 7.3 hours) on pages it had not seen (D-038). On the small sets the difference was within the standard error, so both runs were measured again on the 272-page test split and a 238-page KoOCR-Bench sample as planned. It was still within the standard error, so by the rule E-021, with the smaller remaining gap, is the new reference. On the large sets the remaining metrics are test-split table TEDS 0.941, chart description facts 0.911 and the KoOCR-Bench total 0.849, where wide statistics tables (0.727) and general tables (0.744) lose the most. Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 
