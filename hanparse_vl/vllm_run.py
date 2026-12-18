@@ -83,6 +83,8 @@ def main() -> None:
 def run_set(llm, proc_tok, prompt, sp, gset, todo, out, a) -> None:
     from PIL import Image
     t_set = time.time()
+    # 세트가 겹치면(koocr_s5 ⊂ koocr_s20) 앞 세트에서 이미 만든 쪽은 건너뛴다
+    todo = [pg for pg in todo if not (out / f"{pg['id']}.md").exists()]
     for i in range(0, len(todo), a.chunk):
         part = todo[i: i + a.chunk]
         reqs = []
