@@ -470,9 +470,11 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
         if not f.exists():
             continue
         raw_all = f.read_text()
-        n_desc, claims, claims_ok = fact_score(raw_all, pg["elements"])  # 설명 사실 정확도(D-013)
+        n_desc, claims, claims_ok = fact_score(raw_all, pg["elements"])  # 설명 사실 정확도(D-013, D-044)
+        _, _, claims_ok_strict = fact_score(raw_all, pg["elements"], strict=True)  # D-044 이전 규칙(참고)
         want_desc = sum(bool(e.get("desc")) for e in pg["elements"]) + sum(e["type"] == "chart" for e in pg["elements"])
-        dfields = {"descs": n_desc, "want_descs": want_desc, "claims": claims, "claims_ok": claims_ok}
+        dfields = {"descs": n_desc, "want_descs": want_desc, "claims": claims, "claims_ok": claims_ok,
+                   "claims_ok_strict": claims_ok_strict}
         raw = DESC.sub("", raw_all)  # 설명은 전사 채점에서 뺀다
         charts = [e for e in pg["elements"] if e["type"] == "chart"]
         if charts:  # 차트 세트: 수치 일치만 본다
@@ -518,7 +520,8 @@ def score(model: str, tag: str = "", gset: str = "test") -> None:
     claims = sum(p["claims"] for p in per)
     desc_agg = {"desc_wanted": sum(p["want_descs"] for p in per), "desc_written": sum(p["descs"] for p in per),
                 "desc_claims": claims,
-                "desc_fact_acc": round(sum(p["claims_ok"] for p in per) / claims, 4) if claims else None}
+                "desc_fact_acc": round(sum(p["claims_ok"] for p in per) / claims, 4) if claims else None,
+                "desc_fact_acc_strict": round(sum(p["claims_ok_strict"] for p in per) / claims, 4) if claims else None}
     if per and "chart" in per[0]:
         agg = {"model": model, "pages": len(per), "chart_value_acc": mean([p["chart"] for p in per]), **desc_agg,
                "with_labels": mean([p["chart"] for p in per if p["labels"]]),

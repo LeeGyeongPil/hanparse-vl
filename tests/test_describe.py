@@ -42,3 +42,16 @@ def test_desc_is_removed_before_text_scoring(tmp_path, monkeypatch):
     bench.score("m", gset="dev")
     agg = json.loads((out / "_score_dev.json").read_text())["agg"]
     assert agg["text_1mCER"] == 1.0 and agg["desc_written"] == 1 and agg["desc_fact_acc"] == 0.0
+
+
+def test_unlabeled_chart_values_use_reading_tolerance():
+    """D-044: 값 표시 없는 차트의 값 자체는 5%, 계산값(차이·증감률)과 값 표시 있는 차트는 0.5%."""
+    ch = {"type": "chart", "kind": "barh", "labels": False, "title": "신규임용", "corner": "연도",
+          "cats": ["2016년", "2021년", "2025년"], "series": [["신규임용", [17095.0, 27769.0, 16243.0]]]}
+    near = "<desc>2021년이 27,500으로 가장 크다.</desc>"            # 값 자체, 1% 차이
+    diff = "<desc>2016년보다 2025년이 800 줄었다.</desc>"          # 계산값(차이 852), 6% 차이
+    assert fact_score(near, [ch]) == (1, 1, 1)
+    assert fact_score(near, [ch], strict=True) == (1, 1, 0)
+    assert fact_score(diff, [ch]) == (1, 1, 0)
+    lab = {**ch, "labels": True}
+    assert fact_score(near, [lab]) == (1, 1, 0)

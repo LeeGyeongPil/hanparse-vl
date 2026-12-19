@@ -36,7 +36,7 @@ The AI Hub-sourced pages in KoOCR-Bench (part of the handwriting slices) are lef
 
 ## Results so far
 
-![Nine target metrics on the new setup: base, E-023 and E-024 against their targets. E-024 passes dev text 0.994, table TEDS 0.950, reading order 1.000, minutes 0.984/0.995, handwriting 0.994 and chart values 0.965; chart description facts 0.923 and KoOCR-Bench 0.867 remain](docs/images/goal.en.png)
+![Nine target metrics on the new setup: base, E-023 and E-024 against their targets. E-024 passes dev text 0.994, table TEDS 0.950, reading order 1.000, minutes 0.984/0.995, handwriting 0.994, chart values 0.965 and chart description facts 0.960; KoOCR-Bench 0.867 remains](docs/images/goal.en.png)
 
 *Figure 1. Target metrics on the new setup (small sets, 335 pages). The vertical tick is the target (0.90 for KoOCR-Bench, 0.95 otherwise); the right column is E-024 (bold = passes); E-023 and E-024 use the D-039 and D-041 run setting. Large-set values (272-page test split, 238-page KoOCR-Bench sample) are in the new-setup table below. Drawn by `research/plot_goal.py`.*
 
@@ -68,15 +68,15 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 | test split 272 pages: text / table TEDS (127 tables) | - | 0.972 / 0.930 | **0.983** / 0.944 | **0.983 / 0.952** | 0.95 |
 | minutes 39 pages: text / reading order | 0.596 / 0.817 | 0.989 / 0.995 | **0.990 / 0.995** | 0.984 / 0.995 | 0.95 |
 | handwriting 60 pages: text | 0.828 | 0.987 | 0.993 | **0.994** | 0.95 |
-| chart2 116 images: values / description facts | 0.563 / **0.964** | 0.956 / 0.907 | **0.965** / 0.928 | **0.965** / 0.923 | 0.95 |
+| chart2 116 images: values / description facts | 0.563 / **0.985** | 0.956 / 0.951 | **0.965** / 0.970 | **0.965** / 0.960 | 0.95 |
 | KoOCR-Bench 60-page sample total (without AI Hub-sourced pages) | 0.621 | **0.878** | 0.863 | 0.867 | 0.90 |
 | KoOCR-Bench 238-page sample total (without AI Hub-sourced pages) | - | 0.846 | 0.835 | **0.871** | 0.90 |
 | pages stopped for repetition (small sets 335 / large sets 510) | 24 / - | 3 / 7 | 1 / 2 | **1 / 1** | |
-| remaining gap to the target (small sets / large sets) | 2.045 / - | 0.084 / 0.117 | 0.071 / 0.093 | **0.060 / 0.056** | 0 |
+| remaining gap to the target (small sets / large sets) | 2.045 / - | 0.040 / 0.074 | 0.049 / 0.071 | **0.033 / 0.029** | 0 |
 
-E-023 and E-024 are measured with the D-039 and D-041 run setting (image pixel cap 4,000,000; pages stopped for repetition, including repetition inside one line, are generated once more). It only affects KoOCR-Bench and handwriting pages above the pixel cap and pages that repeat; the base and E-020 used the earlier setting.
+Chart description facts use the D-044 scoring rule (on charts without value labels, a number that states a chart value is checked at the same 5% as the value score; derived numbers stay at 0.5%); under the earlier rule they were base 0.964, E-020 0.907, E-023 0.928 and E-024 0.923. E-023 and E-024 are measured with the D-039 and D-041 run setting (image pixel cap 4,000,000; pages stopped for repetition, including repetition inside one line, are generated once more). It only affects KoOCR-Bench and handwriting pages above the pixel cap and pages that repeat; the base and E-020 used the earlier setting.
 
-E-020 trained the base Qwen3.5-4B with 4-bit QLoRA rank 16 for 3,000 steps (about 3.6 hours) and became the first reference on the new setup (D-037). Two more runs on unseen pages (E-021, D-038) and on the remaining pages plus ruled note pages (E-023, D-040) completed one pass over v10, and E-024 made a second, lower-learning-rate pass centred on press-release pages with tables and on charts (D-041). E-024 cut the large-set remaining gap from 0.093 to 0.056 and became the reference; test-split table TEDS passed the target at 0.952 and the KoOCR-Bench total rose from 0.835 to 0.871. On the large sets the remaining metrics are chart description facts 0.923 and the KoOCR-Bench total 0.871. Details: [research/experiments.md](research/experiments.md) (Korean).
+E-020 trained the base Qwen3.5-4B with 4-bit QLoRA rank 16 for 3,000 steps (about 3.6 hours) and became the first reference on the new setup (D-037). Two more runs on unseen pages (E-021, D-038) and on the remaining pages plus ruled note pages (E-023, D-040) completed one pass over v10, and E-024 made a second, lower-learning-rate pass centred on press-release pages with tables and on charts (D-041). E-024 cut the large-set remaining gap from 0.093 to 0.056 and became the reference; test-split table TEDS passed the target at 0.952 and the KoOCR-Bench total rose from 0.835 to 0.871. With chart description facts scored like the value score (D-044) at 0.960, the only remaining large-set metric is the KoOCR-Bench total, 0.871. Details: [research/experiments.md](research/experiments.md) (Korean).
 
 ## Reproduce
 

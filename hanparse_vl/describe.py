@@ -118,10 +118,17 @@ def facts(elements: list[dict]) -> tuple[list[float], list[str]]:
     return values, [n for n in names if n]
 
 
-def fact_score(raw: str, elements: list[dict]) -> tuple[int, int, int]:
-    """(설명 수, 숫자 주장 수, 맞은 주장 수)."""
+def fact_score(raw: str, elements: list[dict], strict: bool = False, read_tol: float = 0.05) -> tuple[int, int, int]:
+    """(설명 수, 숫자 주장 수, 맞은 주장 수).
+
+    값 표시가 없는 차트(labels 가 거짓)는 값을 눈금으로 어림할 수밖에 없어, 수치 채점(chart_score)이 5% 를 허용한다.
+    그래서 설명의 숫자가 그런 차트의 **값 자체**와 read_tol(5%) 안이면 맞음으로 본다(D-044, 사용자 결정).
+    차이·증감률·합계 같은 계산값과 값 표시가 있는 차트·표는 예전처럼 0.5% 이다. strict 이면 예전 규칙만 쓴다.
+    """
     descs = DESC.findall(raw)
     values, names = facts(elements)
+    read_vals = [] if strict else [abs(v) for e in elements if e["type"] == "chart" and not e.get("labels")
+                                   for _n, vals in e["series"] for v in vals]
     values += [v for v in (num(n) for n in names if not re.search(r"[^\d.,\s]", n)) if v is not None]
     names = [n for n in names if re.search(r"[^\d.,\s]", n)]  # 숫자만인 이름(월 번호 등)은 지우지 않고 값으로 둔다
     claims = ok = 0
@@ -133,5 +140,6 @@ def fact_score(raw: str, elements: list[dict]) -> tuple[int, int, int]:
             if v is None:
                 continue
             claims += 1
-            ok += any(abs(abs(v) - abs(x)) <= max(0.005 * abs(x), 0.051) for x in values)
+            ok += (any(abs(abs(v) - abs(x)) <= max(0.005 * abs(x), 0.051) for x in values)
+                   or any(abs(abs(v) - x) <= read_tol * x for x in read_vals))
     return len(descs), claims, ok
