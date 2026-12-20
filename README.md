@@ -1,6 +1,6 @@
 # hanparse-vl — 한국어 문서 인식 모델 연구
 
-> **English summary** — hanparse-vl is an open research project to fine-tune one small vision-language model (Qwen3.5-4B, Apache-2.0) that reads Korean document page images and writes structured text: tables as HTML with merged cells, the right reading order for 2–3 column pages, chart data as tables, and separable Korean descriptions of figures and tables. Training labels come from Korean public-sector documents published as both HWPX and PDF: the HWPX gives exact structure (via [hwpdown](https://github.com/LeeGyeongPil/hwpdown)) and the PDF gives the page image. This repo holds the data pipeline, the scorer and an open research log. Status: research in progress, no model released yet. See [README.en.md](README.en.md).
+> **English summary** — hanparse-vl is an open research project to fine-tune one small vision-language model (Qwen3.5-4B, Apache-2.0) that reads Korean document page images and writes structured text: tables as HTML with merged cells, the right reading order for 2–3 column pages, chart data as tables, and separable Korean descriptions of figures and tables. Training labels come from Korean public-sector documents published as both HWPX and PDF: the HWPX gives exact structure (via [hwpdown](https://github.com/LeeGyeongPil/hwpdown)) and the PDF gives the page image. This repo holds the data pipeline, the scorer and an open research log. Status: training paused at E-027; an adapter release bundle and model card ([docs/model-card.md](docs/model-card.md)) are prepared but not uploaded yet. See [README.en.md](README.en.md).
 
 한국어 문서 쪽 이미지를 넣으면, 다음을 담은 구조화 텍스트를 내는 **작은 모델 하나**를 만드는 공개 연구입니다.
 
@@ -11,7 +11,7 @@
 
 기반 모델은 Qwen3.5-4B(Apache-2.0)입니다. 연구 과정과 실패까지 이 레포에 그대로 남깁니다.
 
-> **상태:** 연구 진행 중이며, 아직 공개 모델은 없습니다. 진행 기록은 [research/LOG.md](research/LOG.md)에 있습니다. 미세조정을 처음 보는 분은 [docs/fine-tuning-guide.md](docs/fine-tuning-guide.md)에서 전체 과정과 이유를 먼저 보세요.
+> **상태:** E-027 에서 학습을 멈추고 공개를 준비했습니다(D-048). 어댑터 공개 묶음과 모델 카드([docs/model-card.md](docs/model-card.md))는 준비됐고, 모델 저장소에는 아직 올리지 않았습니다. 진행 기록은 [research/LOG.md](research/LOG.md)에 있습니다. 미세조정을 처음 보는 분은 [docs/fine-tuning-guide.md](docs/fine-tuning-guide.md)에서 전체 과정과 이유를 먼저 보세요.
 
 ## 왜 만드나
 
@@ -190,6 +190,11 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 | `hanparse_vl/merge_lora.py` | LoRA 어댑터를 bf16 원본에 합쳐 한 폴더로(평가·공개용) |
 | `hanparse_vl/vllm_run.py` | vLLM(실행 때 FP8)으로 평가 쪽마다 실행해 채점용 예측 파일 생성. 되풀이 멈춤은 mlx_run 과 같은 규칙 |
 | `hanparse_vl/figcheck.py` | EasyOCR 그림 글자를 원본 모델로 한 번 더 읽어, 두 OCR 의 글자 구성이 맞는 그림만 글자 정답으로 |
+| `hanparse_vl/notesynth.py` | 줄마다 가로줄을 친 2단 정리 노트 모양 합성 쪽(번호 제목·글머리표·형광 강조) |
+| `hanparse_vl/average_models.py` | 같은 원본에서 갈라진 합친 모델들의 가중치를 텐서마다 평균(모델 수프) |
+| `hanparse_vl/release.py` | 공개용 어댑터 묶음 만들기: 가중치·설정(바탕 모델 이름)·모델 카드·지시문·sha256 |
+| `docs/model-card.md` | 공개 모델 카드(쓰는 법·평가·한계·학습·라이선스와 출처) |
+| `research/plot_goal.py` | README 목표 그림(목표 지표 9개를 실행마다 점으로, 지표마다 목표선) |
 | `data/manifest.jsonl` | 연구에 쓴 문서 목록(주소·라이선스 표기, 공공누리 0·1유형만). 원본 파일은 포함하지 않음 |
 | `data/manifest_mois.jsonl`, `data/manifest_asm.jsonl` | E-020 부터 쓴 행정안전부 보도자료 1,295건·국회 회의록 205회의 목록 |
 | `research/` | 연구 일지·실험 기록·관련 연구 정리 |
