@@ -62,7 +62,7 @@ Synthetic tables lifted the dev tables and general tables a lot, and the extra d
 
 **New setup (from E-020).** Training and evaluation moved to an NVIDIA RTX 5060 8GB GPU (WSL2, PyTorch, vLLM) (D-036). With new sources, v10 (13,501 rows, same mix as v9) was rebuilt from 1,295 press releases of the Ministry of the Interior and Safety and 205 National Assembly minutes (D-037). The evaluation sets changed, so these scores are not compared with the table above; the base model (B0) is measured through the same path (vLLM) and compared page by page.
 
-| Metric (new setup) | Base (B0) | E-020 | E-024 | E-027 | Target |
+| Metric (new setup) | Base (B0) | E-020 | E-024 | E-027 · [on Hugging Face](https://huggingface.co/LeeGyeongPil/hanparse-vl-4b-lora) | Target |
 |---|---|---|---|---|---|
 | dev 60 pages: text / table TEDS / reading order | 0.706 / 0.424 / 1.000 | 0.987 / 0.931 / 1.000 | **0.994 / 0.950** / 1.000 | 0.992 / 0.949 / 1.000 | 0.95 |
 | test split 272 pages: text / table TEDS (127 tables) | - | 0.972 / 0.930 | 0.983 / **0.9517** | **0.989** / 0.9496 | 0.95 |
