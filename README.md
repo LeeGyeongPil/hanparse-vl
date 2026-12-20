@@ -1,6 +1,6 @@
 # hanparse-vl — 한국어 문서 인식 모델 연구
 
-> **English summary** — hanparse-vl is an open research project to fine-tune one small vision-language model (Qwen3.5-4B, Apache-2.0) that reads Korean document page images and writes structured text: tables as HTML with merged cells, the right reading order for 2–3 column pages, chart data as tables, and separable Korean descriptions of figures and tables. Training labels come from Korean public-sector documents published as both HWPX and PDF: the HWPX gives exact structure (via [hwpdown](https://github.com/LeeGyeongPil/hwpdown)) and the PDF gives the page image. This repo holds the data pipeline, the scorer and an open research log. Status: training paused at E-027; an adapter release bundle and model card ([docs/model-card.md](docs/model-card.md)) are prepared but not uploaded yet. See [README.en.md](README.en.md).
+> **English summary** — hanparse-vl is an open research project to fine-tune one small vision-language model (Qwen3.5-4B, Apache-2.0) that reads Korean document page images and writes structured text: tables as HTML with merged cells, the right reading order for 2–3 column pages, chart data as tables, and separable Korean descriptions of figures and tables. Training labels come from Korean public-sector documents published as both HWPX and PDF: the HWPX gives exact structure (via [hwpdown](https://github.com/LeeGyeongPil/hwpdown)) and the PDF gives the page image. This repo holds the data pipeline, the scorer and an open research log. Status: training paused at E-027; the adapter is public on Hugging Face as [LeeGyeongPil/hanparse-vl-4b-lora](https://huggingface.co/LeeGyeongPil/hanparse-vl-4b-lora) (Apache-2.0, model card: [docs/model-card.md](docs/model-card.md)). See [README.en.md](README.en.md).
 
 한국어 문서 쪽 이미지를 넣으면, 다음을 담은 구조화 텍스트를 내는 **작은 모델 하나**를 만드는 공개 연구입니다.
 
@@ -11,7 +11,7 @@
 
 기반 모델은 Qwen3.5-4B(Apache-2.0)입니다. 연구 과정과 실패까지 이 레포에 그대로 남깁니다.
 
-> **상태:** E-027 에서 학습을 멈추고 공개를 준비했습니다(D-048). 어댑터 공개 묶음과 모델 카드([docs/model-card.md](docs/model-card.md))는 준비됐고, 모델 저장소에는 아직 올리지 않았습니다. 진행 기록은 [research/LOG.md](research/LOG.md)에 있습니다. 미세조정을 처음 보는 분은 [docs/fine-tuning-guide.md](docs/fine-tuning-guide.md)에서 전체 과정과 이유를 먼저 보세요.
+> **상태:** E-027 에서 학습을 멈추고 어댑터를 공개했습니다(D-048). 허깅페이스: **[LeeGyeongPil/hanparse-vl-4b-lora](https://huggingface.co/LeeGyeongPil/hanparse-vl-4b-lora)**(Apache-2.0, 모델 카드 원본 [docs/model-card.md](docs/model-card.md)). 진행 기록은 [research/LOG.md](research/LOG.md)에 있습니다. 미세조정을 처음 보는 분은 [docs/fine-tuning-guide.md](docs/fine-tuning-guide.md)에서 전체 과정과 이유를 먼저 보세요.
 
 ## 왜 만드나
 

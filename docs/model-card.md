@@ -29,13 +29,15 @@ tags:
 학습과 같은 지시문(v4)·같은 프롬프트 모양으로 불러야 합니다: 사용자 차례에 **[쪽 이미지, 지시문]** 순서, 생각 끔(`enable_thinking=False`), 탐욕 생성.
 
 ```python
+from huggingface_hub import hf_hub_download
 from PIL import Image
 from peft import PeftModel
 from transformers import AutoModelForImageTextToText, AutoProcessor
 
-PROMPT = open("prompt_v4.txt", encoding="utf-8").read()   # 이 저장소에 함께 있는 지시문
+REPO = "LeeGyeongPil/hanparse-vl-4b-lora"
+PROMPT = open(hf_hub_download(REPO, "prompt_v4.txt"), encoding="utf-8").read()   # 이 저장소에 함께 있는 지시문
 base = AutoModelForImageTextToText.from_pretrained("Qwen/Qwen3.5-4B", dtype="bfloat16", device_map="auto")
-model = PeftModel.from_pretrained(base, ".")              # 이 저장소(어댑터) 경로
+model = PeftModel.from_pretrained(base, REPO)
 proc = AutoProcessor.from_pretrained("Qwen/Qwen3.5-4B")
 
 msgs = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": PROMPT}]}]
