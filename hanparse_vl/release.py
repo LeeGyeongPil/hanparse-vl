@@ -4,7 +4,7 @@
 
 - 어댑터 가중치(adapter_model.safetensors)를 복사하고, adapter_config.json 의 base_model_name_or_path 를 로컬
   경로 대신 허깅페이스 원본 이름(--base)으로 바꾼다.
-- README.md 는 docs/model-card.md, prompt_v4.txt 는 학습·평가에 쓴 지시문(bench.PROMPTS["v4"])이다.
+- README.md 는 docs/model-card.md(카드가 거는 그림은 images/ 로 함께 복사), prompt_v4.txt 는 학습·평가에 쓴 지시문(bench.PROMPTS["v4"])이다.
 - release_info.json: 원본 어댑터 경로 이름, 가중치 sha256, 원본 이름. 이미 있는 폴더에는 --force 없이 쓰지 않는다.
 """
 from __future__ import annotations
@@ -42,6 +42,9 @@ def main() -> None:
     cfg["base_model_name_or_path"] = a.base
     (out / "adapter_config.json").write_text(json.dumps(cfg, ensure_ascii=False, indent=2) + "\n")
     shutil.copyfile(a.card, out / "README.md")
+    for fig in ("goal.ko.png", "goal.en.png"):  # 모델 카드가 images/ 로 거는 그림
+        (out / "images").mkdir(exist_ok=True)
+        shutil.copyfile(Path(a.card).parent / "images" / fig, out / "images" / fig)
     (out / "prompt_v4.txt").write_text(PROMPTS["v4"] + "\n", encoding="utf-8")
     info = {"adapter": src.parent.name + "/" + src.name, "base": a.base, "sha256": sha256(out / w.name),
             "r": cfg.get("r"), "lora_alpha": cfg.get("lora_alpha")}

@@ -70,6 +70,10 @@ print(proc.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_toke
 - 차트 설명 사실: 값 표시가 없는 차트에서 값 자체를 말한 숫자는 수치 채점과 같은 5%, 계산값(차이·증감률)은 0.5% 로 셉니다(연구 일지 D-044). 모든 숫자를 0.5% 로 세면 0.928 입니다.
 - KoOCR-Bench 공개 순위표는 공개 877쪽에 비공개 193쪽을 더한 1,070쪽이 기준이라 같은 숫자가 아닙니다. 참고로 그 표에서 공식 종합 0.86 안팎은 PaddleOCR-VL-1.8(0.864) · chandra-ocr-2(0.860) 근처이고, 같은 원본을 미세조정한 OCRia-1 은 0.841 입니다.
 
+![목표 지표 9개: 원본·E-024·E-027 점수와 목표선. E-027 은 dev 글자 0.992·읽기 순서 1.000·회의록 0.989/0.995·손글씨 0.992·차트 수치 0.966·차트 설명 사실 0.970 이 목표를 넘고, dev 표 TEDS 0.949·공개 벤치마크 0.890 이 목표선 바로 아래](images/goal.ko.png)
+
+*그림. 목표 지표(작은 세트 335쪽: dev 60쪽·회의록 39쪽·손글씨 60쪽·차트 116장·KoOCR-Bench 표본 60쪽). 세로 막대가 목표(KoOCR-Bench 0.90, 나머지 0.95)이고 오른쪽 열이 E-027 값입니다(굵은 글씨는 목표를 넘음). E-024 는 바로 앞 기준 실행입니다. 맨 아래 KoOCR-Bench 0.890 은 60쪽 표본 값이라, 위 표의 공개 877쪽 값(0.868)과 다릅니다. GitHub 레포의 `research/plot_goal.py` 로 그렸습니다.*
+
 ## 한계
 
 - **손글씨**: 실제 손글씨 사진은 약합니다(KoOCR-Bench 손글씨 글자 오류 0.15~0.21). 학습한 손글씨는 OFL 손글씨체로 그린 합성뿐입니다.
@@ -98,3 +102,7 @@ print(proc.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_toke
 A LoRA adapter for Qwen/Qwen3.5-4B that reads a Korean document page image and writes Markdown with HTML tables (merged cells as rowspan/colspan), reading order for multi-column pages, charts as a title plus a value table inside `<figure>`, and a one- or two-sentence `<desc>` after numeric tables and charts. Call it with the training prompt (`prompt_v4.txt`), image first, thinking disabled, greedy decoding; evaluation used a 4,000,000-pixel image cap and an 8,192-token answer limit.
 
 On held-out pages of its own sources it reaches text 1−CER 0.989 and table TEDS 0.9496 (272 pages, 127 tables, just under the 0.95 target), 0.989/0.995 on two-column minutes and 0.966/0.970 on chart values/description facts. On the 877 public KoOCR-Bench v2.0c pages it scores 0.862 official and 0.868 without AI Hub-sourced pages (the public leaderboard uses 1,070 pages including a holdout, so the numbers are not the same). Weak spots: real handwriting, dense statistics tables, text inside figures. Trained with 4-bit QLoRA (rank 16) on one 8 GB GPU in about 27 hours, from KOGL Type 0/1 press releases of the Ministry of the Interior and Safety, National Assembly minutes (KOGL Type 1) and synthetic pages; no AI Hub data. Adapter license: Apache-2.0. The full research log is in the GitHub repository.
+
+![Nine target metrics: base, E-024 and E-027 against their targets. E-027 passes dev text 0.992, reading order 1.000, minutes 0.989/0.995, handwriting 0.992, chart values 0.966 and chart description facts 0.970; dev table TEDS 0.949 and KoOCR-Bench 0.890 sit just under their lines](images/goal.en.png)
+
+*Figure. Target metrics on the small evaluation sets (335 pages: dev 60, minutes 39, handwriting 60, charts 116, KoOCR-Bench sample 60). The vertical tick is the target (0.90 for KoOCR-Bench, 0.95 otherwise); the right column is E-027 (bold = passes); E-024 is the previous reference run. The KoOCR-Bench 0.890 is the 60-page sample, not the 877-page figure above (0.868). Drawn by `research/plot_goal.py` in the GitHub repository.*
