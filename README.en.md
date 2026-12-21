@@ -1,5 +1,7 @@
 # hanparse-vl: Korean document understanding model (research)
 
+[![Hugging Face: hanparse-vl-4b-lora](https://img.shields.io/badge/Hugging%20Face-hanparse--vl--4b--lora-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/LeeGyeongPil/hanparse-vl-4b-lora)
+
 [한국어](README.md)
 
 hanparse-vl is an open research project. The goal is to fine-tune **one small vision-language model** that reads a Korean document page image and writes structured text:

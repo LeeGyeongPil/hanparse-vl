@@ -1,5 +1,7 @@
 # hanparse-vl — 한국어 문서 인식 모델 연구
 
+[![Hugging Face: hanparse-vl-4b-lora](https://img.shields.io/badge/Hugging%20Face-hanparse--vl--4b--lora-FFD21E?logo=huggingface&logoColor=000)](https://huggingface.co/LeeGyeongPil/hanparse-vl-4b-lora)
+
 > **English summary** — hanparse-vl is an open research project to fine-tune one small vision-language model (Qwen3.5-4B, Apache-2.0) that reads Korean document page images and writes structured text: tables as HTML with merged cells, the right reading order for 2–3 column pages, chart data as tables, and separable Korean descriptions of figures and tables. Training labels come from Korean public-sector documents published as both HWPX and PDF: the HWPX gives exact structure (via [hwpdown](https://github.com/LeeGyeongPil/hwpdown)) and the PDF gives the page image. This repo holds the data pipeline, the scorer and an open research log. Status: training paused at E-027; the adapter is public on Hugging Face as [LeeGyeongPil/hanparse-vl-4b-lora](https://huggingface.co/LeeGyeongPil/hanparse-vl-4b-lora) (Apache-2.0, model card: [docs/model-card.md](docs/model-card.md)). See [README.en.md](README.en.md).
 
 한국어 문서 쪽 이미지를 넣으면, 다음을 담은 구조화 텍스트를 내는 **작은 모델 하나**를 만드는 공개 연구입니다.
