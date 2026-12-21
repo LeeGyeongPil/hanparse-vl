@@ -124,6 +124,16 @@ uv run python -m hanparse_vl.koocr score --model vllm --tag e020 --set koocr_s5
 
 KoOCR-Bench v2: download [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) into `data/koocr`, create the scorer environment with `python -m hanparse_vl.koocr setup`, then run `python -m hanparse_vl.koocr gt`, `mlx_run --set koocr` and `python -m hanparse_vl.koocr score` (evaluation only; never used for training). This project does not use AI Hub data, so scoring reports the official total and also a score without the benchmark's AI Hub-sourced pages (`_noaihub`, D-025).
 
+KDoc-OCRBench-V2 (849 public-sector PDF pages, 56,197 olmOCR-Bench-style unit tests, D-049): download [ONTHEIT/KDoc-OCRBench-V2](https://huggingface.co/datasets/ONTHEIT/KDoc-OCRBench-V2) into `data/kdoc` and run the steps below (evaluation only; never used for training). Scoring uses the official olmocr scorer at a pinned commit and reports the pass rate per test file (Baseline, Header/Footer, Long Text, Table) and their mean (Overall). Generated `<desc>` text is dropped from the submission; headers and footers are left as the model wrote them.
+
+```bash
+python -m hanparse_vl.kdoc setup                                   # scorer environment data/kdoc/.venv (pinned olmocr[bench])
+python -m hanparse_vl.kdoc gt --per-cat 15                         # 15 pages per category: --set kdoc_c15 (all pages: omit --per-cat, --set kdoc)
+python -m hanparse_vl.kdoc overlap --raw data/raw_mois data/raw_asm --out data/kdoc_overlap.tsv   # pages that also appear in training sources
+python -m hanparse_vl.vllm_run --model <merged> --tag e027 --set kdoc_c15 --prompt v4 --retry-loops 1.05
+python -m hanparse_vl.kdoc score --model vllm --tag e027 --set kdoc_c15 --exclude data/kdoc_overlap.tsv
+```
+
 Table labels follow the borders actually drawn in the PDF (`visual_table.py`): where a row or column boundary is drawn only in part of a table, cells across the undrawn part are merged (HWP files often split one visible cell with invisible borders). Generation stops when the same block of lines starts repeating (`loop.py`).
 
 ## Data and licence

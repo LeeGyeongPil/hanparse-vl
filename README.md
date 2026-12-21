@@ -166,6 +166,16 @@ uv run python -m hanparse_vl.koocr score --model vllm --tag e020 --set koocr_s5
 
 KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/schift-io/koocr-bench-v2) 를 `data/koocr` 에 받고 `python -m hanparse_vl.koocr setup` 으로 채점기 환경을 만든 뒤 `python -m hanparse_vl.koocr gt` → `mlx_run --set koocr` → `koocr score` 순서로 잽니다(평가 전용, 학습에 쓰지 않음). 이 프로젝트는 AI Hub 자료를 쓰지 않으므로, 채점은 공식 전체 점수와 함께 벤치마크 안의 AI Hub 출처 쪽을 뺀 점수(`_noaihub`)도 냅니다(D-025).
 
+KDoc-OCRBench-V2(공공 PDF 849쪽, olmOCR-Bench 형식 단위 시험 56,197개, D-049)는 [ONTHEIT/KDoc-OCRBench-V2](https://huggingface.co/datasets/ONTHEIT/KDoc-OCRBench-V2) 를 `data/kdoc` 에 받고 다음 순서로 잽니다(평가 전용, 학습에 쓰지 않음). 채점은 고정한 olmocr 판의 공식 채점기이고, 결과는 시험 파일별 통과율(Baseline·Header/Footer·Long Text·Table)과 그 평균(Overall)입니다. 지어낸 설명 `<desc>` 는 제출 글에서 빼고, 머리글·바닥글은 모델 출력 그대로 둡니다.
+
+```bash
+python -m hanparse_vl.kdoc setup                                   # 채점기 환경 data/kdoc/.venv (olmocr[bench] 고정 판)
+python -m hanparse_vl.kdoc gt --per-cat 15                         # 분류(통계·보고서·매뉴얼·공고)마다 15쪽 표본: --set kdoc_c15 (전체는 --per-cat 없이 --set kdoc)
+python -m hanparse_vl.kdoc overlap --raw data/raw_mois data/raw_asm --out data/kdoc_overlap.tsv   # 학습 원천과 겹치는 쪽
+python -m hanparse_vl.vllm_run --model <합친 모델 폴더> --tag e027 --set kdoc_c15 --prompt v4 --retry-loops 1.05
+python -m hanparse_vl.kdoc score --model vllm --tag e027 --set kdoc_c15 --exclude data/kdoc_overlap.tsv
+```
+
 `--viz` 를 주면 `data/raw/<문서>/viz_p1.png` 에 정렬 상자가 그려집니다.
 
 ## 구성
@@ -183,6 +193,7 @@ KoOCR-Bench v2 는 [schift-io/koocr-bench-v2](https://huggingface.co/datasets/sc
 | `hanparse_vl/tablesynth.py` | 여러 줄 열 머리·대분류 rowspan·넓은 통계표 모양의 표를 무작위 구조로 그린 합성 쪽(병합 칸 경계는 항상 선으로 보이게) |
 | `hanparse_vl/describe.py` | 숫자 데이터 표·차트 뒤 `<desc>` 설명 정답(수치로만 생성)과 설명 사실 정확도 채점 |
 | `hanparse_vl/koocr.py` | KoOCR-Bench v2(평가 전용) 하네스: 평가 세트·제출 파일 변환·공식 채점, 벤치마크 원문서를 수집에서 빼는 목록 |
+| `hanparse_vl/kdoc.py` | KDoc-OCRBench-V2(평가 전용) 하네스: 쪽 그림·표본 세트, olmOCR-Bench 채점 폴더·공식 채점, 학습 원천과 겹치는 쪽 찾기 |
 | `hanparse_vl/assembly.py` | 국회 회의록(제17~21대, 2단, 공공누리 제1유형) HWP+PDF 수집. 정렬·데이터셋은 `--span-check` 로 쪽마다 PDF 글자층과 대조 |
 | `hanparse_vl/handwriting.py` | OFL 한국어 손글씨체로 손편지 모양 합성 데이터(편지지·줄·글자 흔들기·잉크·잡음) |
 | `hanparse_vl/sft.py` | 데이터셋을 학습용 대화 형식(지시문 + 정답, 쪽 이미지)으로 내보내기 |
