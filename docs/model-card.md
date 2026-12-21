@@ -16,6 +16,8 @@ tags:
 
 # hanparse-vl 4B (LoRA, E-027)
 
+[![GitHub: hanparse-vl](https://img.shields.io/badge/GitHub-hanparse--vl-181717?logo=github&logoColor=fff)](https://github.com/LeeGyeongPil/hanparse-vl)
+
 한국어 문서 쪽 이미지를 넣으면 구조화 텍스트(Markdown + HTML 표)를 내는 [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B)의 LoRA 어댑터입니다. 연구 과정·실패·판정 규칙은 [GitHub 레포](https://github.com/LeeGyeongPil/hanparse-vl)의 `research/` 에 모두 있습니다. English summary below.
 
 - 병합 칸을 `rowspan`/`colspan` 으로 살린 HTML 표
