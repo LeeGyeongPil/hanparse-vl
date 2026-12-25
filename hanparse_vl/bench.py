@@ -338,7 +338,7 @@ def chart_score(raw: str, el: dict, tol_label: float = 0.01, tol_read: float = 0
     찾아 값이 허용 오차 안이면 맞음. 값이 그림에 적혀 있으면 1%, 눈금으로 읽어야 하면 5%. 계열이 하나면 계열 이름은 보지 않는다."""
     from .charts import num as cnum
     tp = TableParser(); tp.feed(md_tables_to_html(raw))
-    grids = [table_grid(t) for t in tp.tables if t]
+    grids = [g for g in (table_grid(t) for t in tp.tables if t) if g]  # 칸 수가 0 인 깨진 표는 뺀다
     tol = tol_label if el.get("labels") else tol_read
     triples = [(c, s[0], s[1][i]) for s in el["series"] for i, c in enumerate(el["cats"])]
     if not grids or not triples:

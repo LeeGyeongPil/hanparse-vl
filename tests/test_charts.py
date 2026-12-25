@@ -130,3 +130,12 @@ def test_kind_set_pie_legacy_ids_and_seeds_unchanged(tmp_path):
     for r in rows:
         spec = plain_glyphs(pie_spec(random.Random(int(hashlib.sha1(r["id"].encode()).hexdigest(), 16))))
         assert r["elements"][0]["cats"] == spec["cats"] and r["doc"] == r["id"]
+
+
+def test_chart_score_ignores_table_with_zero_span_cells():
+    from hanparse_vl.bench import chart_score
+    el = {"cats": ["1월", "2월"], "series": [["건수", [10, 20]]], "labels": True}
+    broken = '<table><tr><td colspan="0" rowspan="0">가</td></tr></table>'
+    good = "<table><tr><td>월</td><td>건수</td></tr><tr><td>1월</td><td>10</td></tr><tr><td>2월</td><td>20</td></tr></table>"
+    assert chart_score(broken, el) == 0.0
+    assert chart_score(broken + good, el) == 1.0
