@@ -139,3 +139,11 @@ def test_chart_score_ignores_table_with_zero_span_cells():
     good = "<table><tr><td>월</td><td>건수</td></tr><tr><td>1월</td><td>10</td></tr><tr><td>2월</td><td>20</td></tr></table>"
     assert chart_score(broken, el) == 0.0
     assert chart_score(broken + good, el) == 1.0
+
+
+def test_table_parser_survives_unclosed_span_quote():
+    from hanparse_vl.bench import TableParser
+    tp = TableParser(); tp.feed('<table><tr><td colspan="2>가</td></tr>\n<tr><td rowspan="2">나</td><td colspan="">다</td><td colspan="x">라</td></tr></table>')
+    assert tp.tables[0][0][0][1:] == (1, 2)          # 앞쪽 숫자만 읽음
+    tp = TableParser(); tp.feed('<table><tr><td rowspan="3" colspan="2">가</td><td colspan="">나</td><td colspan="x">다</td></tr></table>')
+    assert [c[1:] for c in tp.tables[0][0]] == [(3, 2), (1, 1), (1, 1)]

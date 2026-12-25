@@ -202,6 +202,12 @@ def expand_tables(md: str) -> str:
     return TABLE_BLOCK.sub(one, md)
 
 
+def span_num(v: str | None) -> int:
+    """rowspan·colspan 값. HTML 규칙처럼 앞쪽 숫자만 읽는다(따옴표를 빠뜨린 깨진 태그에서도 멈추지 않게). 없거나 숫자가 아니면 1, 상한 1000."""
+    m = re.match(r"\s*\+?(\d+)", v or "")
+    return min(int(m[1]), 1000) if m else 1
+
+
 class TableParser(HTMLParser):
     """HTML <table> 들을 [[(text, rowspan, colspan), ...] 행...] 으로. 닫는 태그가 생략된 칸·행도 읽는다."""
     def __init__(self):
@@ -216,7 +222,7 @@ class TableParser(HTMLParser):
         if tag == "table": self.tables.append([]); self.row = None
         elif tag == "tr" and self.tables: self.row = []; self.tables[-1].append(self.row)
         elif tag in ("td", "th") and self.row is not None:
-            self.cell = []; self.span = (int(a.get("rowspan", 1) or 1), int(a.get("colspan", 1) or 1))
+            self.cell = []; self.span = (span_num(a.get("rowspan")), span_num(a.get("colspan")))
     def handle_endtag(self, tag):
         if tag in ("td", "th", "tr", "table"): self._close_cell()
         if tag in ("tr", "table"): self.row = None
